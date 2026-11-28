@@ -14,13 +14,276 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      app_settings: {
+        Row: {
+          dataset_complete: boolean
+          id: string
+          updated_at: string
+        }
+        Insert: {
+          dataset_complete?: boolean
+          id: string
+          updated_at?: string
+        }
+        Update: {
+          dataset_complete?: boolean
+          id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      approved_pesticides: {
+        Row: {
+          active_ingredient: string
+          formulation: string
+          id: number
+          is_combination: boolean
+          is_demo: boolean
+          source_page: number | null
+          strength: string
+          waiting_period_days: number | null
+        }
+        Insert: {
+          active_ingredient: string
+          formulation?: string
+          id?: number
+          is_combination?: boolean
+          is_demo?: boolean
+          source_page?: number | null
+          strength?: string
+          waiting_period_days?: number | null
+        }
+        Update: {
+          active_ingredient?: string
+          formulation?: string
+          id?: number
+          is_combination?: boolean
+          is_demo?: boolean
+          source_page?: number | null
+          strength?: string
+          waiting_period_days?: number | null
+        }
+        Relationships: []
+      }
+      enquiries: {
+        Row: {
+          buyer_name: string
+          company: string | null
+          created_at: string
+          id: string
+          kg: number
+          lot_id: string
+          message: string
+          phone: string
+          status: string
+        }
+        Insert: {
+          buyer_name: string
+          company?: string | null
+          created_at?: string
+          id?: string
+          kg: number
+          lot_id: string
+          message: string
+          phone: string
+          status?: string
+        }
+        Update: {
+          buyer_name?: string
+          company?: string | null
+          created_at?: string
+          id?: string
+          kg?: number
+          lot_id?: string
+          message?: string
+          phone?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "enquiries_lot_id_fkey"
+            columns: ["lot_id"]
+            isOneToOne: false
+            referencedRelation: "lots"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      growers: {
+        Row: {
+          created_at: string
+          first_name: string
+          id: string
+          is_demo: boolean
+          language: string
+          village: string
+        }
+        Insert: {
+          created_at?: string
+          first_name: string
+          id?: string
+          is_demo?: boolean
+          language?: string
+          village: string
+        }
+        Update: {
+          created_at?: string
+          first_name?: string
+          id?: string
+          is_demo?: boolean
+          language?: string
+          village?: string
+        }
+        Relationships: []
+      }
+      lots: {
+        Row: {
+          created_at: string
+          grade: string
+          grower_id: string
+          id: string
+          kg: number
+          plot_id: string
+          price_per_kg: number
+          ready_on: string
+        }
+        Insert: {
+          created_at?: string
+          grade: string
+          grower_id: string
+          id?: string
+          kg: number
+          plot_id: string
+          price_per_kg: number
+          ready_on: string
+        }
+        Update: {
+          created_at?: string
+          grade?: string
+          grower_id?: string
+          id?: string
+          kg?: number
+          plot_id?: string
+          price_per_kg?: number
+          ready_on?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lots_grower_id_fkey"
+            columns: ["grower_id"]
+            isOneToOne: false
+            referencedRelation: "growers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lots_plot_id_fkey"
+            columns: ["plot_id"]
+            isOneToOne: false
+            referencedRelation: "plots"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      plots: {
+        Row: {
+          created_at: string
+          grower_id: string
+          id: string
+          name: string
+        }
+        Insert: {
+          created_at?: string
+          grower_id: string
+          id?: string
+          name: string
+        }
+        Update: {
+          created_at?: string
+          grower_id?: string
+          id?: string
+          name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "plots_grower_id_fkey"
+            columns: ["grower_id"]
+            isOneToOne: false
+            referencedRelation: "growers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sprays: {
+        Row: {
+          active_ingredient: string
+          confidence: number | null
+          created_at: string
+          grower_id: string
+          id: string
+          plot_id: string
+          product_name: string
+          provider: string
+          sprayed_on: string
+          verdict: string
+        }
+        Insert: {
+          active_ingredient: string
+          confidence?: number | null
+          created_at?: string
+          grower_id: string
+          id?: string
+          plot_id: string
+          product_name: string
+          provider?: string
+          sprayed_on: string
+          verdict: string
+        }
+        Update: {
+          active_ingredient?: string
+          confidence?: number | null
+          created_at?: string
+          grower_id?: string
+          id?: string
+          plot_id?: string
+          product_name?: string
+          provider?: string
+          sprayed_on?: string
+          verdict?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sprays_grower_id_fkey"
+            columns: ["grower_id"]
+            isOneToOne: false
+            referencedRelation: "growers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sprays_plot_id_fkey"
+            columns: ["plot_id"]
+            isOneToOne: false
+            referencedRelation: "plots"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      get_association_metrics: { Args: never; Returns: Json }
+      get_lot_enquiry_counts: {
+        Args: never
+        Returns: {
+          enquiry_count: number
+          lot_id: string
+        }[]
+      }
+      replace_approved_pesticides: {
+        Args: { p_dataset_complete: boolean; p_rows: Json }
+        Returns: number
+      }
     }
     Enums: {
       [_ in never]: never
