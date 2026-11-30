@@ -10,6 +10,13 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 export default defineConfig({
+  vite: {
+    resolve: {
+      // The scanner only runs ONNX Runtime's CPU/WASM backend. Resolve the
+      // WASM-only entry so Vite does not publish the unused 28 MiB JSEP binary.
+      alias: [{ find: /^onnxruntime-web$/, replacement: "onnxruntime-web/wasm" }],
+    },
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

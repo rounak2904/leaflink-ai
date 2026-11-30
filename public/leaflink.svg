@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">LeafLink</title>
+  <rect width="64" height="64" rx="16" fill="#0b2530"/>
+  <path d="M48 13C31 13 17 19 15 33c-1 8 5 14 13 13 14-2 20-16 20-33Z" fill="#91c9a7"/>
+  <path d="M14 51c7-12 15-20 27-28" fill="none" stroke="#f2b66d" stroke-linecap="round" stroke-width="4"/>
+  <circle cx="16" cy="49" r="4" fill="#f2b66d"/>
+</svg>

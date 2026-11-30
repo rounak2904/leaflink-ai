@@ -1,0 +1,63 @@
+active_ingredient,formulation,strength,is_combination,waiting_period_days,source_page
+acynonapyr,SC,18.19%,false,,9
+cyflumetofen,SC,20,false,,9
+ethion,EC,50,false,,9
+etoxazole,SC,10,false,,9
+etoxazole + abamectin,SC,6% + 1.5%,true,,9
+fenazaquin,EC,10,false,,9
+fenazaquin + bifenthrin,EC,10% + 4%,true,,9
+fenazaquin,SC,18.3%,false,,9
+fenpyroximate,EC/SC,5,false,,9
+flufenzine,SC,20,false,,9
+hexythiazox,EC,5.45,false,,9
+propargite,EC,57,false,,9
+propargite + hexythiazox,EC,42% + 2%,true,,9
+pyridaben,WP,20%,false,,9
+sulphur,WP,80,false,,9
+sulphur,SC,40,false,,9
+sulphur,SC,52,false,,9
+spiromesifen,SC,22.9,false,,9
+tebufenpyrad,WP,20%,false,,9
+acetamiprid,SP,20%,false,,9
+azadirachtin,EC,1,false,,9
+azadirachtin,EC,5,false,,9
+bifenthrin,SC,8,false,,9
+betacyfluthrin + imidacloprid,OD,8.49% w/w + 19.81% w/w,true,,9
+clothianidin,WDG,50,false,,9
+deltamethrin,EC,2.8,false,,9
+deltamethrin,EC,11,false,,9
+dimethoate,EC,30%,false,,9
+emamectin benzoate,SG,5,false,,9
+emamectin benzoate + lufenuron,WG,5%w/w + 40%w/w,true,,9
+emamectin benzoate + thiamethoxam,WG,3% + 12%,true,,9
+fenpropathrin,EC,30,false,,9
+flubendiamide,WG,20,false,,9
+flubendiamide + thiacloprid,SC,19.92% w/w + 19.92% w/w,true,,10
+flupyradifurone,SL,17.09% w/w,false,,10
+imidacloprid,SL,17.8%,false,,10
+quinalphos,EC,25,false,,10
+spirotetramat,OD,15.31% w/w,false,,10
+thiacloprid,SC,21.7,false,,10
+thiamethoxam,WG,25,false,,10
+thiamethoxam + l-cyhalothrin,,12.6% + 9.5%,true,,10
+carbendazim + mancozeb,WP,12% + 63%,true,,10
+hexaconazole + zineb,WP,4% + 68%,true,,10
+hexaconazole,EC,5,false,,10
+propiconazole,EC,25,false,,10
+copper oxychloride,,,false,,10
+copper hydroxide,WG,61.41%,false,,10
+kresoxim-methyl,SC,44.3% w/w,false,,10
+tetraconazole,,3.8% w/w (4% w/v),false,,10
+trifloxystrobin + tebuconazole,WG,25% + 50%,true,,10
+"2,4-d amine salt",WSC,58%,false,,10
+carfentrazone ethyl + glyphosate,EW,0.43% + 30.82%,true,,10
+indaziflam + glyphosate-isopropyl ammonium,SC,1.65% w/w + 44.63% w/w,true,,10
+glyphosate,SL,41,false,,10
+glyphosate,SG,71,false,,10
+glyphosate ammonium salt,SL,5,false,,10
+glufosinate ammonium,SL,13.5,false,,10
+glufosinate ammonium + oxyfluorfen,,13.4% + 4.8% w/w,true,,10
+oxyfluorfen,EC,23.5,false,,10
+oxyfluorfen + isopropyl amine salt of glyphosate,SC,2.5% + 41% w/w,true,,10
+saflufenacil,WG,70%,false,,10
+triasulfuron,WG,20%,false,,10
