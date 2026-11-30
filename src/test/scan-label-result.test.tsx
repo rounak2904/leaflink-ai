@@ -1,0 +1,58 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { ScanTechnicalInformation } from "@/routes/index";
+import type { LabelExtraction } from "@/lib/scan-label.types";
+
+const extraction: LabelExtraction = {
+  brand: "Example label product",
+  manufacturer: "Example manufacturer",
+  active_ingredients: [{ name: "Example active ingredient", confidence: 0.9 }],
+  formulation: "EC",
+  strength: "25 g/L",
+  registration_number: "REG-123",
+  crop_claims: [],
+  other_text: [],
+  confidence: 0.9,
+  readable: true,
+};
+
+describe("scanner technical information", () => {
+  it("opens the technical panel and renders extracted response fields", () => {
+    render(<ScanTechnicalInformation result={extraction} language="en" />);
+
+    expect(screen.getByText("Technical information").closest("details")).toHaveAttribute("open");
+    expect(screen.getByText("Example label product")).toBeVisible();
+    expect(screen.getByText("Example active ingredient")).toBeVisible();
+    expect(screen.getByText("25 g/L")).toBeVisible();
+    expect(screen.getByText("EC")).toBeVisible();
+    expect(screen.getByText("Example manufacturer")).toBeVisible();
+  });
+
+  it("shows an explicit missing-data label without inventing values", () => {
+    render(
+      <ScanTechnicalInformation
+        result={{
+          ...extraction,
+          manufacturer: null,
+          strength: null,
+          formulation: null,
+          registration_number: null,
+          confidence: 0,
+        }}
+        language="en"
+      />,
+    );
+
+    expect(screen.getAllByText("Not detected")).toHaveLength(5);
+    expect(screen.queryByText("25 g/L")).not.toBeInTheDocument();
+    expect(screen.queryByText("EC")).not.toBeInTheDocument();
+  });
+
+  it("shows missing fields in Bengali when Bengali is selected", () => {
+    render(<ScanTechnicalInformation result={{ ...extraction, strength: null }} language="bn" />);
+
+    expect(screen.getByText("প্রযুক্তিগত তথ্য")).toBeVisible();
+    expect(screen.getByText("শক্তি / ঘনত্ব").nextElementSibling).toHaveTextContent("শনাক্ত করা যায়নি");
+  });
+});

@@ -1,0 +1,184 @@
+export const MAX_LABEL_BYTES = 5 * 1024 * 1024;
+export const LABEL_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+import type { LabelExtraction, LabelIngredient, ScanError, ScanResponse } from "./scan-label.types";
+export type { LabelExtraction, LabelIngredient, ScanError, ScanResponse } from "./scan-label.types";
+export type ScanEnv = {
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;
+};
+export type Fetcher = typeof fetch;
+
+const prompt = `Read only text visibly printed on this pesticide product label. Return JSON only with brand (string|null), manufacturer (string|null), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null), crop_claims (string[]), other_text (string[]), confidence (number), readable (boolean). Never infer missing values. If unclear, readable=false. This is transcription only, not an approval or safety decision.`;
+
+export async function handleScanRequest(
+  request: Request,
+  env: ScanEnv,
+  fetcher: Fetcher = fetch,
+): Promise<Response> {
+  const respond = (body: ScanResponse, status = 200) =>
+    Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  let form: FormData;
+  try {
+    const length = Number(request.headers.get("content-length") ?? 0);
+    if (length > MAX_LABEL_BYTES + 1024)
+      return respond({ error: "invalid_image_size", readable: false }, 413);
+    form = await request.formData();
+  } catch {
+    return respond({ error: "invalid_multipart", readable: false }, 400);
+  }
+  const image = form.get("label");
+  if (!(image instanceof File)) return respond({ error: "image_required", readable: false }, 400);
+  if (!(LABEL_MIME_TYPES as readonly string[]).includes(image.type))
+    return respond({ error: "unsupported_image_type", readable: false }, 415);
+  if (!image.size || image.size > MAX_LABEL_BYTES)
+    return respond({ error: "invalid_image_size", readable: false }, image.size ? 413 : 400);
+  if (!env["GEMINI_API_KEY"] && !env["GROQ_API_KEY"])
+    return respond({ error: "scanner_not_configured", readable: false }, 503);
+
+  const bytes = new Uint8Array(await image.arrayBuffer());
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const base64 = btoa(binary);
+  const calls: Array<() => Promise<unknown>> = [];
+  if (env["GEMINI_API_KEY"]) calls.push(() => gemini(env, image.type, base64, fetcher));
+  if (env["GROQ_API_KEY"]) calls.push(() => groq(env, image.type, base64, fetcher));
+  let error: ScanError = "provider_unavailable";
+  for (const call of calls) {
+    try {
+      const extraction = normalize(await call());
+      if (!extraction.readable) return respond({ ...extraction, readable: false });
+      return respond(extraction);
+    } catch (cause) {
+      error = isScanError(cause) ? cause.message : "provider_unavailable";
+    }
+  }
+  return respond({ error, readable: false }, error === "invalid_provider_credentials" ? 502 : 503);
+}
+
+async function post(fetcher: Fetcher, url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetcher(url, { ...init, signal: controller.signal });
+    if (response.status === 401 || response.status === 403)
+      throw new Error("invalid_provider_credentials");
+    if (!response.ok) throw new Error("provider_unavailable");
+    return response;
+  } catch (cause) {
+    if (isScanError(cause)) throw cause;
+    if (cause instanceof DOMException && cause.name === "AbortError")
+      throw new Error("provider_timeout");
+    throw new Error("provider_unavailable");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function gemini(env: ScanEnv, mime: string, data: string, fetcher: Fetcher) {
+  const model = env["GEMINI_MODEL"] || "gemini-3.5-flash-lite";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const response = await post(fetcher, url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": env["GEMINI_API_KEY"]!,
+    },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data } }] }],
+      generationConfig: { responseMimeType: "application/json" },
+    }),
+  });
+  const payload = (await response.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  return parseJson(
+    payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "",
+  );
+}
+
+async function groq(env: ScanEnv, mime: string, data: string, fetcher: Fetcher) {
+  const response = await post(fetcher, "https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env["GROQ_API_KEY"]}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: env["GROQ_MODEL"] || "qwen/qwen3.8-27b",
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: `data:${mime};base64,${data}` } },
+          ],
+        },
+      ],
+    }),
+  });
+  const payload = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return parseJson(payload.choices?.[0]?.message?.content ?? "");
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("invalid_provider_response");
+  }
+}
+
+function normalize(value: unknown): LabelExtraction {
+  if (!value || typeof value !== "object") throw new Error("invalid_provider_response");
+  const raw = value as Record<string, unknown>;
+  const ingredients: LabelIngredient[] = Array.isArray(raw["active_ingredients"])
+    ? raw["active_ingredients"].flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const ingredient = item as Record<string, unknown>;
+        if (typeof ingredient["name"] !== "string" || !ingredient["name"].trim()) return [];
+        const confidence = Number(ingredient["confidence"]);
+        return [
+          {
+            name: ingredient["name"].slice(0, 160),
+            confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0,
+          },
+        ];
+      })
+    : [];
+  const stringOrNull = (v: unknown, max: number) =>
+    typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+  const stringList = (v: unknown, max: number) =>
+    Array.isArray(v)
+      ? v.filter((item): item is string => typeof item === "string").slice(0, max)
+      : [];
+  const confidence = Number(raw["confidence"]);
+  const brand = stringOrNull(raw["brand"], 160);
+  return {
+    brand,
+    manufacturer: stringOrNull(raw["manufacturer"], 160),
+    active_ingredients: ingredients,
+    formulation: stringOrNull(raw["formulation"], 80),
+    strength: stringOrNull(raw["strength"], 120),
+    registration_number: stringOrNull(raw["registration_number"], 100),
+    crop_claims: stringList(raw["crop_claims"], 20),
+    other_text: stringList(raw["other_text"], 30),
+    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0,
+    readable: raw["readable"] === true && Boolean(brand) && ingredients.length > 0,
+  };
+}
+
+function isScanError(error: unknown): error is Error & { message: ScanError } {
+  return (
+    error instanceof Error &&
+    [
+      "invalid_provider_credentials",
+      "provider_timeout",
+      "provider_unavailable",
+      "invalid_provider_response",
+      "unreadable_label",
+    ].includes(error.message)
+  );
+}

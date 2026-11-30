@@ -2,12 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import {
-  checkPesticide,
-  containsParaquat,
-  PESTICIDE_CSV_HEADER,
-  validatePesticideRow,
-} from "@/lib/pesticide";
+import { PESTICIDE_CSV_HEADER, validatePesticideRow, type PesticideRow } from "@/lib/pesticide";
+import { matchPesticideIdentity, type PesticideReference } from "@/lib/product-matching";
 
 const csv = readFileSync(
   resolve(process.cwd(), "docs/pesticide-data/ppc-v19-april-2026-candidate.csv"),
@@ -21,16 +17,15 @@ describe("PPC v19 candidate data", () => {
     expect(lines.slice(1)).toHaveLength(62);
   });
 
-  it("keeps waiting periods blank, uses PPC source pages, and excludes Paraquat", () => {
+  it("keeps waiting periods blank and retains PPC source pages without deriving PHI from MRL", () => {
     for (const line of lines.slice(1)) {
       const cells = parseCsvLine(line);
       expect(cells[4]).toBe("");
       expect(["9", "10"]).toContain(cells[5]);
-      expect(containsParaquat(cells[0] ?? "")).toBe(false);
     }
   });
 
-  it("keeps the four bio-pesticides outside the main CSV", () => {
+  it("keeps the four bio-pesticides outside the candidate CSV", () => {
     const bioReview = readFileSync(
       resolve(process.cwd(), "docs/pesticide-data/bio-pesticides-review-only.md"),
       "utf8",
@@ -45,95 +40,58 @@ describe("PPC v19 candidate data", () => {
   });
 });
 
-describe("conservative import and verdict rules", () => {
-  it("rejects every Paraquat import, including combinations, with a visible error", () => {
-    const errors = validatePesticideRow(
+describe("candidate validation and identity matching", () => {
+  const candidate: PesticideRow & PesticideReference = {
+    active_ingredient: "synthetic ingredient A",
+    formulation: "EC",
+    strength: "25 g/l",
+    is_combination: false,
+    waiting_period_days: null,
+    source_page: 9,
+    product_name: "Example 25 EC",
+    is_demo: false,
+    review_status: "candidate",
+  };
+
+  it("validates source-row shape without issuing a regulatory verdict", () => {
+    expect(
+      validatePesticideRow(
+        {
+          ...candidate,
+          active_ingredient: " ",
+          waiting_period_days: -1,
+          source_page: 0,
+        },
+        4,
+      ),
+    ).toHaveLength(3);
+  });
+
+  it("keeps an exact-looking candidate as a possible identity and regulatory status unknown", () => {
+    const result = matchPesticideIdentity(
       {
-        active_ingredient: "Paraquat Dichloride + Oxyfluorfen",
-        formulation: "SC",
-        strength: "24% + 5%",
-        is_combination: true,
-        waiting_period_days: null,
-        source_page: 10,
+        productName: "Example 25 EC",
+        activeIngredients: ["synthetic ingredient A"],
+        strength: "25 g/l",
+        formulation: "EC",
       },
-      12,
+      [candidate],
     );
-    expect(errors.join(" ")).toMatch(/Paraquat Dichloride.*cannot be imported/);
+
+    expect(result.status).toBe("possible");
+    expect(result.regulatoryVerificationStatus).toBe("unknown");
+    expect(result).not.toHaveProperty("verdict");
   });
 
-  it("requires exact combinations, formulation, and strength after completion", () => {
-    const candidates = [
-      {
-        active_ingredient: "foo + bar",
-        formulation: "SC",
-        strength: "10% + 2%",
-        is_combination: true,
-        waiting_period_days: null,
-        source_page: 9,
-      },
-    ];
-    expect(
-      checkPesticide(
-        { active_ingredient: "foo", formulation: "SC", strength: "10%" },
-        candidates,
-        true,
-      ).verdict,
-    ).toBe("NOT_APPROVED");
-    expect(
-      checkPesticide(
-        { active_ingredient: "foo + bar", formulation: "EC", strength: "10% + 2%" },
-        candidates,
-        true,
-      ).verdict,
-    ).toBe("NOT_APPROVED");
-    expect(
-      checkPesticide(
-        { active_ingredient: "foo + bar", formulation: "SC", strength: "10% + 2%" },
-        candidates,
-        true,
-      ).verdict,
-    ).toBe("APPROVED");
-  });
+  it("keeps an unmatched candidate-list query distinct from prohibition", () => {
+    const result = matchPesticideIdentity(
+      { productName: "Unlisted example", activeIngredients: ["unknown ingredient"] },
+      [],
+    );
 
-  it("returns UNREADABLE for missing identity information or every verdict from an incomplete dataset", () => {
-    const candidates = [
-      {
-        active_ingredient: "foo",
-        formulation: "SC",
-        strength: "10%",
-        is_combination: false,
-        waiting_period_days: null,
-        source_page: 9,
-      },
-    ];
-    expect(
-      checkPesticide(
-        { active_ingredient: "foo", formulation: "", strength: "10%" },
-        candidates,
-        true,
-      ).verdict,
-    ).toBe("UNREADABLE");
-    expect(
-      checkPesticide(
-        { active_ingredient: "foo", formulation: "SC", strength: "" },
-        candidates,
-        true,
-      ).verdict,
-    ).toBe("UNREADABLE");
-    expect(
-      checkPesticide(
-        { active_ingredient: "not listed", formulation: "SC", strength: "10%" },
-        candidates,
-        false,
-      ).verdict,
-    ).toBe("UNREADABLE");
-    expect(
-      checkPesticide(
-        { active_ingredient: "foo", formulation: "SC", strength: "10%" },
-        candidates,
-        false,
-      ).verdict,
-    ).toBe("UNREADABLE");
+    expect(result.status).toBe("unmatched");
+    expect(result.regulatoryVerificationStatus).toBe("unknown");
+    expect(result).not.toHaveProperty("verdict");
   });
 });
 

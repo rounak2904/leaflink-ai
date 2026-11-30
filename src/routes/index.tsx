@@ -1,10 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { createClientOnlyFn } from "@tanstack/react-start";
+import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Home, ScanLine, ClipboardList, QrCode, Share2, Download, Copy } from "lucide-react";
 
 import { supabase } from "@/integrations/supabase/client";
-import { checkPesticide, containsParaquat } from "@/lib/pesticide";
+import { matchPesticideIdentity } from "@/lib/product-matching";
+import type { IdentityMatchStatus } from "@/lib/product-matching";
+import { StructuredLabelReview } from "@/components/StructuredLabelReview";
+import { extractLabelFields } from "@/lib/label-extraction";
+import {
+  createLabelReviewValues,
+  type LabelReviewFieldName,
+  type LabelReviewValues,
+} from "@/lib/label-review";
+import type { PesticideReference } from "@/lib/product-matching";
+import type { PaddleOcrResult } from "@/lib/paddle-ocr.types";
+import type { ScanResponse } from "@/lib/scan-label.types";
 
 type Lot = {
   id: string;
@@ -27,23 +39,77 @@ type Spray = {
   plot_id?: string;
 };
 type Language = "bn" | "en";
-type ScanResult = {
-  brand: string;
-  active_ingredients: string[];
-  strength: string;
-  formulation: string;
-  confidence: number;
-};
+type ReadableScan = Extract<ScanResponse, { brand: string | null }>;
+
+const scanLabelLocally = createClientOnlyFn(async (image: Blob) => {
+  const startedAt = performance.now();
+  const scanner = await import("@/lib/paddle-ocr.client");
+  return scanner.scanLabelLocally(image, startedAt);
+});
+const disposeLocalOcr = createClientOnlyFn(async () => {
+  const scanner = await import("@/lib/paddle-ocr.client");
+  return scanner.disposeLocalOcr();
+});
+const PADDLE_OCR_MODEL = "PP-OCRv5 mobile detection + English recognition";
 
 export const Route = createFileRoute("/")({
   component: Index,
   head: () => ({
     meta: [
-      { title: "LeafLink | Tea traceability" },
-      { name: "description", content: "From the grower's field to the buyer's door. With proof." },
+      { title: "LeafLink — Every leaf has a story" },
+      {
+        name: "description",
+        content: "Farmer-first tea traceability and recordkeeping for North Bengal.",
+      },
     ],
   }),
 });
+
+export function ScanTechnicalInformation({
+  result,
+  language,
+}: {
+  result: ReadableScan;
+  language: Language;
+}) {
+  const bengali = language === "bn";
+  const missing = bengali ? "শনাক্ত করা যায়নি" : "Not detected";
+  const ingredients = result.active_ingredients
+    .map((ingredient) => ingredient.name.trim())
+    .filter(Boolean)
+    .join(", ");
+  const confidence =
+    Number.isFinite(result.confidence) && result.confidence > 0
+      ? `${Math.round(result.confidence * 100)}%`
+      : missing;
+  const fields = [
+    [bengali ? "পণ্যের নাম" : "Product name", result.brand],
+    [bengali ? "প্রস্তুতকারক" : "Manufacturer", result.manufacturer],
+    [bengali ? "সক্রিয় উপাদান" : "Active ingredient(s)", ingredients],
+    [bengali ? "শক্তি / ঘনত্ব" : "Strength / concentration", result.strength],
+    [bengali ? "ফর্মুলেশন" : "Formulation", result.formulation],
+    [bengali ? "নিবন্ধন নম্বর" : "Registration number", result.registration_number],
+    [bengali ? "স্ক্যানের আত্মবিশ্বাস" : "Scan confidence", confidence],
+  ] as const;
+
+  return (
+    <details open className="mt-4 rounded border p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">
+        {bengali ? "প্রযুক্তিগত তথ্য" : "Technical information"}
+      </summary>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+        {fields.map(([label, value]) => (
+          <div key={label}>
+            <dt className="font-semibold text-slate-600">{label}</dt>
+            <dd className="break-words">
+              {typeof value === "string" && value.trim() ? value : missing}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
 
 function Index() {
   const [lots, setLots] = useState<Lot[]>([]);
@@ -65,6 +131,9 @@ function Index() {
     if (saved === "en" || saved === "bn") setLanguage(saved);
     setGrowerId(localStorage.getItem("leaflink-grower") ?? "");
   }, []);
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   const load = async () => {
     const [lotResult, growerResult, plotResult] = await Promise.all([
@@ -96,7 +165,7 @@ function Index() {
       localStorage.setItem("leaflink-grower", growers[0]!.id);
     }
   }, [growers, growerId]);
-  const refreshSprays = async () => {
+  const refreshSprays = useCallback(async () => {
     if (!growerId) return;
     const { data } = await supabase
       .from("sprays")
@@ -104,10 +173,10 @@ function Index() {
       .eq("grower_id", growerId)
       .order("sprayed_on", { ascending: false });
     setSprays((data ?? []) as Spray[]);
-  };
+  }, [growerId]);
   useEffect(() => {
     void refreshSprays();
-  }, [growerId]);
+  }, [refreshSprays]);
 
   return (
     <FarmerExperience
@@ -136,82 +205,6 @@ function Index() {
       pendingPlot={pendingPlot}
       setPendingPlot={setPendingPlot}
     />
-  );
-
-  const selectedLot = lots.find((lot) => lot.id === selectedLotId);
-  const selectLot = (id: string) => {
-    setSelectedLotId(id);
-    window.history.replaceState({}, "", `/?passport=${encodeURIComponent(id)}`);
-    document.getElementById("passport")?.scrollIntoView({ behavior: "smooth" });
-  };
-  return (
-    <main className="min-h-screen bg-[#f7f7f1] text-slate-900">
-      <header className="border-b border-emerald-900/10 bg-[#174d3b] text-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
-          <a href="/" className="text-xl font-bold">
-            পাতা-লিংক <span className="font-normal text-emerald-100">LeafLink</span>
-          </a>
-          <nav className="flex gap-4 text-sm">
-            <a href="#marketplace">Marketplace</a>
-            <a href="#grower">Grower diary</a>
-            <a href="#association">Association</a>
-          </nav>
-        </div>
-      </header>
-      <section className="bg-[#174d3b] px-5 pb-14 pt-10 text-white">
-        <div className="mx-auto max-w-6xl">
-          <p className="text-sm font-semibold tracking-widest text-emerald-200">
-            NORTH BENGAL TEA TRACEABILITY
-          </p>
-          <h1 className="mt-3 max-w-3xl text-4xl font-semibold sm:text-6xl">
-            From the grower’s field to the buyer’s door. With proof.
-          </h1>
-          <p className="mt-5 max-w-2xl text-lg text-emerald-50">
-            Lot passports, recorded spray history, and direct enquiries—an honest traceability
-            record, never a safety guarantee.
-          </p>
-        </div>
-      </section>
-      <section id="marketplace" className="mx-auto max-w-6xl px-5 py-10">
-        <div className="flex items-end justify-between">
-          <div>
-            <p className="text-sm font-bold text-emerald-800">BUYER MARKETPLACE</p>
-            <h2 className="text-3xl font-semibold">Available tea lots</h2>
-          </div>
-          <button
-            className="rounded border border-emerald-800 px-3 py-2 text-sm"
-            onClick={() => void load()}
-          >
-            Refresh
-          </button>
-        </div>
-        <p className="my-4 text-sm text-slate-600">{notice}</p>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {lots.map((lot) => (
-            <LotCard
-              key={lot.id}
-              lot={lot}
-              grower={growers.find((g) => g.id === lot.grower_id)}
-              plot={plots.find((p) => p.id === lot.plot_id)}
-              onSelect={selectLot}
-            />
-          ))}
-        </div>
-      </section>
-      {selectedLot && (
-        <Passport
-          lot={selectedLot}
-          grower={growers.find((g) => g.id === selectedLot.grower_id)}
-          plot={plots.find((p) => p.id === selectedLot.plot_id)}
-          onClose={() => setSelectedLotId(null)}
-        />
-      )}
-      <GrowerDiary growers={growers} plots={plots} onChanged={load} />
-      <Association />
-      <footer className="bg-slate-950 px-5 py-8 text-center text-sm text-slate-300">
-        LeafLink hackathon MVP · Candidate pesticide data requires human verification.
-      </footer>
-    </main>
   );
 }
 
@@ -301,7 +294,14 @@ function FarmerExperience(props: {
   return (
     <main className="min-h-screen bg-[#E6EFEC] pb-[calc(5rem+env(safe-area-inset-bottom))] font-sans text-[#0B2530]">
       <header className="mx-auto flex max-w-xl items-center justify-between bg-[#0B2530] px-4 py-3 text-white">
-        <strong className="text-xl">পাতা-লিংক · LeafLink</strong>
+        <div>
+          <strong className="text-xl">পাতা-লিংক · LeafLink</strong>
+          <p className="text-xs text-emerald-100">
+            {bn
+              ? "প্রতিটি পাতার গল্প আছে। এখন তার একটি নথি আছে।"
+              : "Every leaf has a story. Now it has a record."}
+          </p>
+        </div>
         <button
           className="min-h-12 rounded-full border px-4"
           onClick={() => setLanguage(bn ? "en" : "bn")}
@@ -536,8 +536,8 @@ function LotCard({
   onSelect,
 }: {
   lot: Lot;
-  grower?: Grower;
-  plot?: Plot;
+  grower?: Grower | undefined;
+  plot?: Plot | undefined;
   onSelect: (id: string) => void;
 }) {
   return (
@@ -573,8 +573,8 @@ function Passport({
   language = "en",
 }: {
   lot: Lot;
-  grower?: Grower;
-  plot?: Plot;
+  grower?: Grower | undefined;
+  plot?: Plot | undefined;
   onClose: () => void;
   language?: "bn" | "en";
 }) {
@@ -659,7 +659,9 @@ function Passport({
               sprays.map((s) => (
                 <li key={s.id} className="py-2">
                   <strong>{s.sprayed_on}</strong> · {s.product_name} · {s.active_ingredient}{" "}
-                  <span className="text-amber-800">({s.verdict})</span>
+                  <span className="text-amber-800">
+                    ({language === "bn" ? "যাচাই প্রয়োজন" : "CHECK NEEDED"})
+                  </span>
                 </li>
               ))
             ) : (
@@ -744,15 +746,31 @@ function GrowerDiary({
   const [scanState, setScanState] = useState<
     "ready" | "reading" | "failed" | "result" | "confirmed" | "saved"
   >("ready");
-  const [result, setResult] = useState<ScanResult | null>(null);
+  const [result, setResult] = useState<ReadableScan | null>(null);
   const [message, setMessage] = useState("");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const [capturedFile, setCapturedFile] = useState<File | null>(null);
+  const [localOcrState, setLocalOcrState] = useState<"idle" | "reading" | "complete" | "failed">(
+    "idle",
+  );
+  const [localOcrResult, setLocalOcrResult] = useState<PaddleOcrResult | null>(null);
+  const [localOcrError, setLocalOcrError] = useState("");
+  const [pesticideReferences, setPesticideReferences] = useState<PesticideReference[]>([]);
+  const [referenceLookupState, setReferenceLookupState] = useState<
+    "idle" | "loading" | "loaded" | "failed"
+  >("idle");
+  const [localReviewValues, setLocalReviewValues] = useState<LabelReviewValues | null>(null);
+  const [localReviewEditedFields, setLocalReviewEditedFields] = useState<LabelReviewFieldName[]>(
+    [],
+  );
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const today = new Date().toISOString().slice(0, 10);
+  const showOcrTestFixtures =
+    typeof window !== "undefined" &&
+    (import.meta.env.DEV || new URLSearchParams(window.location.search).get("ocrTest") === "1");
   const copy =
     language === "bn"
       ? {
@@ -772,6 +790,19 @@ function GrowerDiary({
           grower: "চাষি নির্বাচন করুন",
           date: "স্প্রে করার তারিখ",
           save: "ব্যবহারের তথ্য সংরক্ষণ করুন",
+          localOcr: "নিশ্চিত করে এই ফোনে পড়ুন (পরীক্ষামূলক)",
+          localReading: "এই ফোনেই লেবেল পড়া হচ্ছে…",
+          providerFallback: "Gemini/Groq fallback (compressed photo সার্ভারে যাবে)",
+          localNote: "এটি শুধু লেখা পড়ে; পণ্য অনুমোদন বা নিরাপত্তা যাচাই করে না।",
+          localUnavailable: "ফোনে OCR চালানো যায়নি। আবার চেষ্টা করুন বা পুরনো স্ক্যান সেবা বেছে নিন।",
+          ocrText: "ছবি থেকে পড়া লেখা",
+          ocrConfidence: "গড় OCR আত্মবিশ্বাস",
+          modelSize: "মডেল ডাউনলোড",
+          coldStart: "প্রথম চালুর সময়",
+          scanTime: "স্ক্যানের সময়",
+          memory: "ব্রাউজার মেমরি",
+          backend: "চালানোর পদ্ধতি",
+          noText: "কোনো লেখা শনাক্ত হয়নি। পরিষ্কার ছবি তুলুন।",
         }
       : {
           heading: "Scan your pesticide bottle",
@@ -790,6 +821,20 @@ function GrowerDiary({
           grower: "Select grower",
           date: "Spray date",
           save: "Save spray record",
+          localOcr: "Confirm & read on this device (experimental)",
+          localReading: "Reading the label on this device…",
+          providerFallback: "Use Gemini/Groq fallback (sends compressed photo to server)",
+          localNote: "This only transcribes text; it does not check product approval or safety.",
+          localUnavailable:
+            "On-device OCR could not run. Retry or choose the existing scan service.",
+          ocrText: "Text read from image",
+          ocrConfidence: "Average OCR confidence",
+          modelSize: "Model download",
+          coldStart: "First initialization",
+          scanTime: "Scan time",
+          memory: "Browser memory",
+          backend: "Runtime",
+          noText: "No text was detected. Take a clearer photo.",
         };
   const resetScan = () => {
     stopCamera();
@@ -797,8 +842,30 @@ function GrowerDiary({
     setResult(null);
     setMessage("");
     setCapturedFile(null);
+    setLocalOcrState("idle");
+    setLocalOcrResult(null);
+    setLocalOcrError("");
+    setPesticideReferences([]);
+    setReferenceLookupState("idle");
+    setLocalReviewValues(null);
+    setLocalReviewEditedFields([]);
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     setPhotoUrl(null);
+  };
+  const loadPesticideReferences = async () => {
+    setReferenceLookupState("loading");
+    const { data, error } = await supabase
+      .from("approved_pesticides")
+      .select(
+        "id,active_ingredient,formulation,strength,is_combination,waiting_period_days,source_page,is_demo",
+      );
+    if (error) {
+      setPesticideReferences([]);
+      setReferenceLookupState("failed");
+      return;
+    }
+    setPesticideReferences(data ?? []);
+    setReferenceLookupState("loaded");
   };
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -808,6 +875,7 @@ function GrowerDiary({
   useEffect(
     () => () => {
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      void disposeLocalOcr();
     },
     [],
   );
@@ -876,7 +944,27 @@ function GrowerDiary({
   };
   const confirmPhoto = async () => {
     if (!capturedFile) return;
-    await processImage(capturedFile);
+    await processLocalImage(capturedFile);
+  };
+  const processLocalImage = async (source: File) => {
+    setLocalOcrState("reading");
+    setLocalOcrResult(null);
+    setLocalOcrError("");
+    try {
+      const image = await compressImage(source);
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+      setPhotoUrl(URL.createObjectURL(image));
+      const result = await scanLabelLocally(image);
+      setLocalOcrResult(result);
+      setLocalReviewValues(createLabelReviewValues(extractLabelFields(result.lines)));
+      setLocalReviewEditedFields([]);
+      setLocalOcrState("complete");
+      void loadPesticideReferences();
+    } catch (error) {
+      console.error("Local PaddleOCR failed", error);
+      setLocalOcrError(copy.localUnavailable);
+      setLocalOcrState("failed");
+    }
   };
   const processImage = async (source: File) => {
     setCameraError("");
@@ -888,13 +976,65 @@ function GrowerDiary({
       const form = new FormData();
       form.append("label", image, "pesticide-label.jpg");
       const response = await fetch("/api/scan-label", { method: "POST", body: form });
-      if (!response.ok) throw new Error("Scanner is unavailable");
-      const scanned = (await response.json()) as ScanResult;
-      if (!scanned.brand || !scanned.active_ingredients?.length)
-        throw new Error("Unreadable label");
+      const payload = (await response.json()) as ScanResponse;
+      if (!response.ok || "error" in payload) {
+        const errors: Record<string, [string, string]> = {
+          scanner_not_configured: [
+            "স্ক্যানার এখনো চালু করা হয়নি।",
+            "Label scanning is not configured yet.",
+          ],
+          unsupported_image_type: ["এই ছবির ধরন সমর্থিত নয়।", "This image type is not supported."],
+          invalid_image_size: ["ছবিটি ৫ MB-এর মধ্যে রাখুন।", "Image must be 5 MB or smaller."],
+          invalid_multipart: [
+            "ছবিটি পাঠানো যায়নি। আবার চেষ্টা করুন।",
+            "The image could not be uploaded. Try again.",
+          ],
+          image_required: ["কোনো ছবি পাওয়া যায়নি।", "No image was received."],
+          invalid_provider_credentials: [
+            "স্ক্যান সেবা সংযোগে সমস্যা। সহায়তা নিন।",
+            "Scanner credentials are invalid. Please ask for help.",
+          ],
+          provider_timeout: [
+            "লেবেল পড়তে সময় বেশি লাগছে। আবার চেষ্টা করুন।",
+            "Label reading timed out. Please try again.",
+          ],
+          invalid_provider_response: [
+            "লেবেল পড়া যায়নি। আবার ছবি তুলুন।",
+            "The scanner returned an unreadable result. Retake the photo.",
+          ],
+          unreadable_label: [
+            "লেবেলটি পড়া যায়নি। পরিষ্কার ছবি তুলুন।",
+            "The label could not be read. Take a clearer photo.",
+          ],
+          provider_unavailable: [
+            "স্ক্যান সেবা এখন পাওয়া যাচ্ছে না। পরে চেষ্টা করুন।",
+            "Scanner service is unavailable. Try again later.",
+          ],
+        };
+        const message = errors["error" in payload ? payload.error : "provider_unavailable"];
+        setMessage(message ? message[language === "bn" ? 0 : 1] : copy.failed);
+        setScanState("failed");
+        return;
+      }
+      if (!payload.readable || !payload.brand || !payload.active_ingredients.length) {
+        setMessage(
+          language === "bn"
+            ? "লেবেলটি পড়া যায়নি। পরিষ্কার ছবি তুলুন।"
+            : "The label could not be read. Take a clearer photo.",
+        );
+        setScanState("failed");
+        return;
+      }
+      const scanned = payload;
       setResult(scanned);
+      void loadPesticideReferences();
       setScanState("result");
     } catch {
+      setMessage(
+        language === "bn"
+          ? "সংযোগ করা যায়নি। আবার চেষ্টা করুন।"
+          : "Could not reach the scanner. Please try again.",
+      );
       setScanState("failed");
     }
   };
@@ -902,29 +1042,39 @@ function GrowerDiary({
     const source = event.target.files?.[0];
     if (!source) return;
     resetScan();
-    await processImage(source);
+    setCapturedFile(source);
+    setPhotoUrl(URL.createObjectURL(source));
     event.target.value = "";
+  };
+  const runTestFixture = async (path: string) => {
+    try {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error("Could not load OCR test fixture.");
+      const blob = await response.blob();
+      const file = new File([blob], path.split("/").at(-1) ?? "test-label.png", {
+        type: "image/png",
+      });
+      resetScan();
+      setCapturedFile(file);
+      await processLocalImage(file);
+    } catch {
+      setLocalOcrError(copy.localUnavailable);
+      setLocalOcrState("failed");
+    }
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!result) return;
+    if (!result?.readable || !result.brand || !result.active_ingredients.length) return;
     const form = new FormData(event.currentTarget);
-    const ingredient = result.active_ingredients.join(" + ");
-    const verdict = checkPesticide(
-      {
-        active_ingredient: ingredient,
-        formulation: result.formulation,
-        strength: result.strength,
-      },
-      [],
-      false,
-    );
+    const ingredient = result.active_ingredients.map((item) => item.name).join(" + ");
     const { error } = await supabase.from("sprays").insert({
       grower_id: growerId,
       plot_id: plotId,
       product_name: result.brand,
       active_ingredient: ingredient,
-      verdict: containsParaquat(ingredient) ? "NOT_APPROVED" : verdict.verdict,
+      // The legacy column has no CHECK_NEEDED value. UNREADABLE is retained as
+      // its conservative, non-approval fallback until Lovable updates the schema.
+      verdict: "UNREADABLE",
       sprayed_on: String(form.get("sprayed_on")),
       provider: "scan",
     });
@@ -937,18 +1087,30 @@ function GrowerDiary({
     if (onSaved) await onSaved(plotId);
     else setScanState("saved");
   };
-  const status =
-    result && containsParaquat(result.active_ingredients.join(" + "))
-      ? {
-          title: "WITHDRAWN PRODUCT IDENTIFIED",
-          bangla: "প্রত্যাহার করা পণ্য শনাক্ত হয়েছে",
-          className: "border-red-300 bg-red-50 text-red-950",
-        }
-      : {
-          title: "CHECK NEEDED",
-          bangla: "আরও যাচাই করা প্রয়োজন",
-          className: "border-amber-300 bg-amber-50 text-amber-950",
-        };
+  const status = {
+    title: "CHECK NEEDED",
+    bangla: "আরও যাচাই করা প্রয়োজন",
+    className: "border-amber-300 bg-amber-50 text-amber-950",
+  };
+  const identityMatch = result
+    ? matchPesticideIdentity(
+        {
+          productName: result.brand,
+          activeIngredients: result.active_ingredients.map((item) => item.name),
+          strength: result.strength,
+          formulation: result.formulation,
+          registrationNumber: result.registration_number,
+          manufacturer: result.manufacturer,
+        },
+        pesticideReferences,
+      )
+    : null;
+  const identityLabel: Record<IdentityMatchStatus, [string, string]> = {
+    exact: ["যাচাইকৃত পরিচয় মিলেছে", "Exact identity match"],
+    possible: ["সম্ভাব্য পরিচয় মিলেছে", "Possible identity match"],
+    conflict: ["পরিচয়ের তথ্য মিলছে না", "Identity conflict"],
+    unmatched: ["পরিচয় মেলেনি", "No identity match"],
+  };
   return (
     <section id="grower" className="mx-auto max-w-6xl px-5 py-12">
       <div className="mb-5 flex items-center justify-between gap-4">
@@ -994,37 +1156,102 @@ function GrowerDiary({
               {language === "bn" ? "গ্যালারি থেকে ছবি বেছে নিন" : "Choose from Gallery"}
               <input type="file" accept="image/*" className="sr-only" onChange={scanImage} />
             </label>
+            {showOcrTestFixtures && (
+              <div className="grid gap-2 rounded border border-dashed border-slate-300 p-3 text-sm">
+                <p>
+                  {language === "bn"
+                    ? "শুধু পরীক্ষার নমুনা · কাল্পনিক লেখা"
+                    : "Test fixtures only · fictional label text"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void runTestFixture("/test-fixtures/leaflink-label-clean.png")}
+                  className="min-h-12 rounded border px-3"
+                >
+                  {language === "bn" ? "পরিষ্কার নমুনা OCR পরীক্ষা" : "Run clean sample OCR"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runTestFixture("/test-fixtures/leaflink-label-compact.png")}
+                  className="min-h-12 rounded border px-3"
+                >
+                  {language === "bn" ? "ছোট লেখা OCR পরীক্ষা" : "Run compact text OCR"}
+                </button>
+              </div>
+            )}
           </div>
         )}
-        {capturedFile && scanState === "ready" && (
+        {capturedFile && scanState === "ready" && localOcrState !== "reading" && (
           <div className="grid gap-3">
             <img
               src={photoUrl ?? ""}
               alt={language === "bn" ? "তোলা ছবির প্রিভিউ" : "Captured photo preview"}
               className="max-h-80 w-full rounded-xl object-contain"
             />
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setCapturedFile(null);
-                  if (photoUrl) URL.revokeObjectURL(photoUrl);
-                  setPhotoUrl(null);
-                  void openCamera();
-                }}
-                className="min-h-14 rounded border font-bold"
-              >
-                {language === "bn" ? "আবার তুলুন" : "Retake"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void confirmPhoto()}
-                className="min-h-14 rounded bg-[#174d3b] font-bold text-white"
-              >
-                {language === "bn" ? "নিশ্চিত করুন" : "Confirm"}
-              </button>
-            </div>
+            {localOcrState !== "failed" && (
+              <div className="grid gap-3">
+                <button
+                  type="button"
+                  onClick={() => void confirmPhoto()}
+                  className="min-h-14 rounded bg-[#174d3b] font-bold text-white"
+                >
+                  {copy.localOcr}
+                </button>
+              </div>
+            )}
+            {localOcrState === "failed" && (
+              <p role="alert" className="text-amber-900">
+                {localOcrError}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => void processImage(capturedFile)}
+              className="min-h-12 rounded border border-slate-400 px-3 text-sm"
+            >
+              {copy.providerFallback}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCapturedFile(null);
+                setLocalOcrState("idle");
+                setLocalOcrResult(null);
+                if (photoUrl) URL.revokeObjectURL(photoUrl);
+                setPhotoUrl(null);
+                void openCamera();
+              }}
+              className="min-h-14 rounded border font-bold"
+            >
+              {language === "bn" ? "আবার তুলুন" : "Retake"}
+            </button>
           </div>
+        )}
+        {localOcrState === "reading" && (
+          <div role="status" className="my-4 rounded-xl bg-slate-50 p-4 text-center">
+            <p className="text-lg font-semibold">{copy.localReading}</p>
+            <p className="mt-1 text-xs text-slate-600">{PADDLE_OCR_MODEL}</p>
+          </div>
+        )}
+        {localOcrState === "complete" && localOcrResult && scanState === "ready" && (
+          <LocalOcrResultView
+            result={localOcrResult}
+            language={language}
+            references={pesticideReferences}
+            lookupState={referenceLookupState}
+            reviewValues={
+              localReviewValues ?? createLabelReviewValues(extractLabelFields(localOcrResult.lines))
+            }
+            editedFields={localReviewEditedFields}
+            onReviewFieldChange={(name, value) => {
+              setLocalReviewValues((current) =>
+                current ? { ...current, [name]: value } : current,
+              );
+              setLocalReviewEditedFields((current) =>
+                current.includes(name) ? current : [...current, name],
+              );
+            }}
+          />
         )}
         {scanState === "reading" && (
           <div className="flex min-h-48 flex-col items-center justify-center text-center">
@@ -1034,7 +1261,7 @@ function GrowerDiary({
         )}
         {scanState === "failed" && (
           <div className="text-center">
-            <p className="text-2xl font-semibold text-amber-900">{copy.failed}</p>
+            <p className="text-2xl font-semibold text-amber-900">{message || copy.failed}</p>
             <p className="mt-3 text-slate-600">
               {language === "bn"
                 ? "ছবিটি আরও পরিষ্কার করে তুলুন অথবা কৃষি কর্মকর্তার সাহায্য নিন।"
@@ -1076,26 +1303,26 @@ function GrowerDiary({
               <p className="text-2xl font-bold">
                 {language === "bn" ? status.bangla : status.title}
               </p>
-              <p className="mt-2">
-                {status.title === "CHECK NEEDED"
-                  ? copy.check
-                  : "Paraquat is withdrawn under the Tea Board circular dated 29 September 2026."}
+              <p className="mt-2">{copy.check}</p>
+              <p className="mt-3 text-sm">
+                {language === "bn" ? "পণ্যের পরিচয়" : "Product identity"}:{" "}
+                {referenceLookupState === "failed"
+                  ? language === "bn"
+                    ? "তথ্যসূত্র পাওয়া যায়নি"
+                    : "Reference lookup unavailable"
+                  : identityMatch
+                    ? identityLabel[identityMatch.status][language === "bn" ? 0 : 1]
+                    : language === "bn"
+                      ? "যাচাই বাকি"
+                      : "Not checked yet"}
+              </p>
+              <p className="mt-1 text-sm">
+                {language === "bn"
+                  ? "পরিচয়ের মিল নিয়ন্ত্রক অনুমোদন নয়।"
+                  : "An identity match is not regulatory approval."}
               </p>
             </div>
-            <details className="mt-4 rounded border p-3 text-sm">
-              <summary className="cursor-pointer font-semibold">
-                Technical information / প্রযুক্তিগত তথ্য
-              </summary>
-              <p className="mt-2">
-                Ingredients: {result.active_ingredients.join(", ")}
-                <br />
-                Strength: {result.strength || "Not read"}
-                <br />
-                Formulation: {result.formulation || "Not read"}
-                <br />
-                Confidence: {Math.round(result.confidence * 100)}%
-              </p>
-            </details>
+            <ScanTechnicalInformation result={result} language={language} />
             {scanState === "result" && (
               <div className="mt-6">
                 <p className="text-center text-xl font-semibold">{copy.question}</p>
@@ -1186,6 +1413,101 @@ function GrowerDiary({
           <img src={photoUrl} alt="" className="mx-auto mt-5 max-h-40 rounded object-contain" />
         )}
       </div>
+    </section>
+  );
+}
+
+export function LocalOcrResultView({
+  result,
+  language,
+  references = [],
+  lookupState = "idle",
+  reviewValues,
+  editedFields = [],
+  onReviewFieldChange,
+}: {
+  result: PaddleOcrResult;
+  language: "bn" | "en";
+  references?: PesticideReference[];
+  lookupState?: "idle" | "loading" | "loaded" | "failed";
+  reviewValues?: LabelReviewValues;
+  editedFields?: LabelReviewFieldName[];
+  onReviewFieldChange?: (name: LabelReviewFieldName, value: string) => void;
+}) {
+  const bn = language === "bn";
+  const label = (en: string, bd: string) => (bn ? bd : en);
+  const modelSize =
+    result.downloadedModelBytes === null
+      ? label("not reported", "জানা যায়নি")
+      : `${(result.downloadedModelBytes / (1024 * 1024)).toFixed(1)} MiB`;
+  const memory =
+    result.browserHeapBytes === null
+      ? label("not available in this browser", "এই ব্রাউজারে পাওয়া যায়নি")
+      : `${(result.browserHeapBytes / (1024 * 1024)).toFixed(1)} MiB JS heap`;
+  return (
+    <section
+      aria-label={label("Local OCR result", "স্থানীয় OCR ফলাফল")}
+      className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4"
+    >
+      <p className="font-semibold">
+        {label(
+          "On-device OCR only · no approval decision",
+          "ডিভাইসে লেখা পড়া · অনুমোদনের সিদ্ধান্ত নয়",
+        )}
+      </p>
+      <p className="mt-1 text-xs text-slate-600">{PADDLE_OCR_MODEL}</p>
+      <p className="mt-2 text-sm">
+        {label("Average line confidence", "গড় লাইনের আত্মবিশ্বাস")}:{" "}
+        {Math.round(result.averageConfidence * 100)}%
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
+        <span>{label("First initialization", "প্রথম চালু")}</span>
+        <span>
+          {result.initializationMs > 0
+            ? `${Math.round(result.initializationMs)} ms`
+            : label("cached", "আগে চালু হয়েছে")}
+        </span>
+        <span>{label("Scan time", "স্ক্যান সময়")}</span>
+        <span>{Math.round(result.scanMs)} ms</span>
+        <span>{label("Model download", "মডেল ডাউনলোড")}</span>
+        <span>{modelSize}</span>
+        <span>{label("Browser memory", "ব্রাউজার মেমরি")}</span>
+        <span>{memory}</span>
+        <span>{label("Runtime", "রানটাইম")}</span>
+        <span>{result.backend}</span>
+      </div>
+      <h3 className="mt-4 font-semibold">{label("Text read from image", "ছবি থেকে পড়া লেখা")}</h3>
+      {result.lines.length ? (
+        <ul className="mt-2 space-y-2">
+          {result.lines.map((line, index) => (
+            <li
+              key={`${index}-${line.text}`}
+              className="flex min-w-0 items-start justify-between gap-3 rounded bg-white p-2"
+            >
+              <span className="min-w-0 whitespace-pre-wrap break-words">{line.text}</span>
+              <span className="shrink-0 text-xs text-slate-500">
+                {Math.round(line.confidence * 100)}%
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-amber-900">
+          {label(
+            "No text detected. Take a clearer photo.",
+            "কোনো লেখা শনাক্ত হয়নি। পরিষ্কার ছবি তুলুন।",
+          )}
+        </p>
+      )}
+      <StructuredLabelReview
+        lines={result.lines}
+        references={references}
+        lookupState={lookupState}
+        language={language}
+        values={reviewValues ?? createLabelReviewValues(extractLabelFields(result.lines))}
+        editedFields={editedFields}
+        onFieldChange={onReviewFieldChange}
+      />
     </section>
   );
 }
