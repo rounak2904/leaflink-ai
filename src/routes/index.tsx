@@ -61,6 +61,13 @@ export const Route = createFileRoute("/")({
         name: "description",
         content: "Farmer-first tea traceability and recordkeeping for North Bengal.",
       },
+      { property: "og:title", content: "LeafLink — Every leaf has a story" },
+      {
+        property: "og:description",
+        content: "Farmer-first tea traceability and recordkeeping for North Bengal.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
 });
@@ -116,7 +123,7 @@ function Index() {
   const [growers, setGrowers] = useState<Grower[]>([]);
   const [plots, setPlots] = useState<Plot[]>([]);
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
-  const [notice, setNotice] = useState("Loading marketplace lots…");
+  const [connectionError, setConnectionError] = useState(false);
   const [language, setLanguage] = useState<"bn" | "en">("bn");
   const [screen, setScreen] = useState<
     "home" | "scan" | "records" | "passports" | "passport" | "create-lot"
@@ -136,24 +143,26 @@ function Index() {
   }, [language]);
 
   const load = async () => {
-    const [lotResult, growerResult, plotResult] = await Promise.all([
-      supabase
-        .from("lots")
-        .select("id,grower_id,plot_id,grade,kg,price_per_kg,ready_on")
-        .order("ready_on"),
-      supabase.from("growers").select("id,first_name,village"),
-      supabase.from("plots").select("id,grower_id,name"),
-    ]);
-    if (lotResult.error || growerResult.error || plotResult.error) {
-      setNotice(
-        "Could not load demo data. Check the Lovable Cloud connection and published schema.",
-      );
-      return;
+    try {
+      const [lotResult, growerResult, plotResult] = await Promise.all([
+        supabase
+          .from("lots")
+          .select("id,grower_id,plot_id,grade,kg,price_per_kg,ready_on")
+          .order("ready_on"),
+        supabase.from("growers").select("id,first_name,village"),
+        supabase.from("plots").select("id,grower_id,name"),
+      ]);
+      if (lotResult.error || growerResult.error || plotResult.error) {
+        setConnectionError(true);
+        return;
+      }
+      setLots(lotResult.data ?? []);
+      setGrowers(growerResult.data ?? []);
+      setPlots(plotResult.data ?? []);
+      setConnectionError(false);
+    } catch {
+      setConnectionError(true);
     }
-    setLots(lotResult.data ?? []);
-    setGrowers(growerResult.data ?? []);
-    setPlots(plotResult.data ?? []);
-    setNotice(lotResult.data?.length ? "Live demo records" : "No listed lots yet.");
   };
   useEffect(() => {
     setSelectedLotId(new URLSearchParams(window.location.search).get("passport"));
@@ -167,12 +176,20 @@ function Index() {
   }, [growers, growerId]);
   const refreshSprays = useCallback(async () => {
     if (!growerId) return;
-    const { data } = await supabase
-      .from("sprays")
-      .select("id,product_name,active_ingredient,verdict,sprayed_on,plot_id")
-      .eq("grower_id", growerId)
-      .order("sprayed_on", { ascending: false });
-    setSprays((data ?? []) as Spray[]);
+    try {
+      const { data, error } = await supabase
+        .from("sprays")
+        .select("id,product_name,active_ingredient,verdict,sprayed_on,plot_id")
+        .eq("grower_id", growerId)
+        .order("sprayed_on", { ascending: false });
+      if (error) {
+        setConnectionError(true);
+        return;
+      }
+      setSprays((data ?? []) as Spray[]);
+    } catch {
+      setConnectionError(true);
+    }
   }, [growerId]);
   useEffect(() => {
     void refreshSprays();
@@ -187,6 +204,7 @@ function Index() {
       }}
       screen={screen}
       setScreen={setScreen}
+      connectionError={connectionError}
       growers={growers}
       plots={plots}
       lots={lots}
@@ -213,6 +231,7 @@ function FarmerExperience(props: {
   setLanguage: (v: "bn" | "en") => void;
   screen: "home" | "scan" | "records" | "passports" | "passport" | "create-lot";
   setScreen: (v: "home" | "scan" | "records" | "passports" | "passport" | "create-lot") => void;
+  connectionError: boolean;
   growers: Grower[];
   plots: Plot[];
   lots: Lot[];
@@ -230,6 +249,7 @@ function FarmerExperience(props: {
     setLanguage,
     screen,
     setScreen,
+    connectionError,
     growers,
     plots,
     lots,
@@ -311,6 +331,16 @@ function FarmerExperience(props: {
       </header>
       {screen === "home" && (
         <div className="mx-auto max-w-xl px-4 py-5">
+          {connectionError && (
+            <p
+              role="alert"
+              className="mb-4 border border-destructive bg-destructive/10 p-3 text-destructive"
+            >
+              {lang === "bn"
+                ? "LeafLink-এর ডেটার সঙ্গে সংযোগ করা যায়নি। সংযোগ পরীক্ষা করে পৃষ্ঠাটি রিফ্রেশ করুন।"
+                : "Could not connect to LeafLink data. Check your connection and refresh the page."}
+            </p>
+          )}
           <p className="text-xl">
             {tr.hello}, {grower?.first_name ?? "Grower"}
           </p>
