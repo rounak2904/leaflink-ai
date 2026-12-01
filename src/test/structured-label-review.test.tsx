@@ -93,4 +93,49 @@ describe("structured label review", () => {
     expect(screen.getByLabelText("নিবন্ধন নম্বর")).toHaveAttribute("placeholder", "শনাক্ত করা যায়নি");
     expect(screen.getByText(/নিয়ন্ত্রক অবস্থা: অজানা/)).toBeInTheDocument();
   });
+
+  it("keeps BORNEO at CHECK NEEDED when only an unpublished candidate and no registration are available", () => {
+    const lines = [
+      { text: "Product name: BORNEO", confidence: 0.95 },
+      { text: "Active ingredient: Etoxazole", confidence: 0.95 },
+      { text: "Strength: 10%", confidence: 0.95 },
+      { text: "Formulation: SC", confidence: 0.95 },
+      { text: "Manufacturer: SUMITOMO CHEMICAL CO., LTD.", confidence: 0.95 },
+    ];
+    const candidate: PesticideReference = {
+      ...reference,
+      product_name: "BORNEO",
+      registration_number: null,
+      manufacturer: "SUMITOMO CHEMICAL CO., LTD",
+      active_ingredient: "Etoxazole",
+      formulation: "SC",
+      strength: "10%",
+      is_combination: false,
+      review_status: "candidate",
+      reviewed_by: null,
+      reviewed_at: null,
+    };
+
+    render(
+      <StructuredLabelReview
+        language="en"
+        lines={lines}
+        references={[candidate]}
+        lookupState="loaded"
+        values={createLabelReviewValues(extractLabelFields(lines))}
+      />,
+    );
+
+    expect(screen.getByText(/Possible technical match/)).toBeInTheDocument();
+    expect(screen.getByText(/Catalogue review: Candidate/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Regulatory status: unknown · the result remains CHECK NEEDED."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/GREEN|APPROVED/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Registration number")).toHaveValue("");
+    expect(screen.getByLabelText("Registration number")).toHaveAttribute(
+      "placeholder",
+      "Not detected",
+    );
+  });
 });

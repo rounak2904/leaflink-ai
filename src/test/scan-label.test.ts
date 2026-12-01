@@ -115,6 +115,90 @@ describe("POST /api/scan-label contract", () => {
     expect(result).toMatchObject({ brand: null, product_name: "TEST FIELD SPRAY", readable: true });
     expect(canOpenFarmerReview(result)).toBe(true);
   });
+  it("recognizes the visible BORNEO trade name without a Brand label and keeps missing identity evidence honest", async () => {
+    const borneo = {
+      ...valid,
+      brand: "BORNEO",
+      product_name: "BORNEO",
+      manufacturer: "SUMITOMO CHEMICAL CO., LTD.",
+      active_ingredients: [{ name: "Etoxazole", confidence: 0.95 }],
+      formulation: "SC",
+      strength: "10%",
+      registration_number: null,
+      supporting_text: ["BORNEO", "Etoxazole 10% SC", "SUMITOMO CHEMICAL CO., LTD."],
+      uncertainties: ["Registration number not detected on the supplied label image."],
+      confidence: 0.95,
+    };
+    let promptText = "";
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          contents?: Array<{ parts?: Array<{ text?: string }> }>;
+        };
+        promptText = body.contents?.[0]?.parts?.[0]?.text ?? "";
+        return providerJson(JSON.stringify(borneo));
+      },
+    );
+
+    const result = await response.json();
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({
+      brand: "BORNEO",
+      product_name: "BORNEO",
+      manufacturer: "SUMITOMO CHEMICAL CO., LTD.",
+      active_ingredients: [{ name: "Etoxazole", confidence: 0.95 }],
+      strength: "10%",
+      formulation: "SC",
+      registration_number: null,
+      confidence: 0.95,
+      readable: true,
+      extraction_status: "uncertain",
+    });
+    expect(canOpenFarmerReview(result)).toBe(true);
+    expect(promptText).toContain("prominent standalone brand/trade mark");
+    expect(promptText).toContain("never infer a brand from an active ingredient, manufacturer");
+    expect(promptText).toContain(
+      "registration_number (string|null; null when absent, unreadable, or uncertain; never derive one)",
+    );
+    // The observed parent-company name is preserved; it is not rewritten as an Indian subsidiary.
+    expect(result.manufacturer).not.toBe("Sumitomo Chemical India Ltd.");
+  });
+  it("normalizes Sumitomo Chemical India Ltd. only when that entity is supported by label text", async () => {
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      fetchMock(
+        providerJson(
+          JSON.stringify({
+            ...valid,
+            manufacturer: "SUMITOMO CHEMICAL INDIA LIMITED",
+            supporting_text: ["Manufacturer: SUMITOMO CHEMICAL INDIA LIMITED"],
+          }),
+        ),
+      ),
+    );
+
+    expect(await response.json()).toMatchObject({ manufacturer: "Sumitomo Chemical India Ltd." });
+  });
+  it("does not normalize an India subsidiary from unsupported manufacturer text", async () => {
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      fetchMock(
+        providerJson(
+          JSON.stringify({
+            ...valid,
+            manufacturer: "SUMITOMO CHEMICAL INDIA LTD.",
+            supporting_text: ["Brand: Leaf Guard"],
+          }),
+        ),
+      ),
+    );
+
+    expect(await response.json()).toMatchObject({ manufacturer: "SUMITOMO CHEMICAL INDIA LTD." });
+  });
   it("blocks farmer review when active ingredients are missing", async () => {
     const noIngredients = { ...valid, active_ingredients: [] };
     const response = await handleScanRequest(

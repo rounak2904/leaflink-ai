@@ -61,4 +61,32 @@ describe("scanner technical information", () => {
     expect(screen.getByText("প্রযুক্তিগত তথ্য")).toBeVisible();
     expect(screen.getByText("শক্তি / ঘনত্ব").nextElementSibling).toHaveTextContent("শনাক্ত করা যায়নি");
   });
+
+  it("renders BORNEO as extracted while keeping an unread registration visibly missing", () => {
+    render(
+      <ScanTechnicalInformation
+        result={{
+          ...extraction,
+          brand: "BORNEO",
+          product_name: "BORNEO",
+          manufacturer: "SUMITOMO CHEMICAL CO., LTD.",
+          active_ingredients: [{ name: "Etoxazole", confidence: 0.95 }],
+          formulation: "SC",
+          strength: "10%",
+          registration_number: null,
+          supporting_text: ["BORNEO", "Etoxazole 10% SC", "SUMITOMO CHEMICAL CO., LTD."],
+          uncertainties: ["Registration number not detected."],
+          confidence: 0.95,
+        }}
+        language="en"
+      />,
+    );
+
+    expect(screen.getAllByText("BORNEO")).toHaveLength(2);
+    expect(screen.getByText("Etoxazole")).toBeVisible();
+    expect(screen.getByText("SUMITOMO CHEMICAL CO., LTD.")).toBeVisible();
+    expect(screen.getByText("Registration number").nextElementSibling).toHaveTextContent(
+      "Not detected",
+    );
+  });
 });

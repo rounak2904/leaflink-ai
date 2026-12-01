@@ -18,7 +18,7 @@ export type ScanEnv = {
 export type Fetcher = typeof fetch;
 
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
-const prompt = `Transcribe only text visibly printed on this pesticide label. Return JSON only with brand (string|null; only text explicitly labelled Brand), product_name (string|null; the prominent printed product or trade name, even if the label does not explicitly identify a brand; null if unclear), manufacturer (string|null), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null), crop_claims (string[]), other_text (string[]), supporting_text (string[] of short verbatim label excerpts supporting extracted values), uncertainties (string[] naming unclear or missing fields and why), confidence (number from 0 to 1), readable (boolean). Keep brand and product_name separate; never copy one into the other or infer a brand from a product name. Never infer missing values. readable means the label text can be transcribed, not that every field is complete. This is transcription only, not an approval or safety decision.`;
+const prompt = `Transcribe only text visibly printed on this pesticide label. Return JSON only with brand (string|null; a prominent standalone brand/trade mark may be the brand even when the label does not literally say Brand, but only when its label placement/context supports that role; never infer a brand from an active ingredient, manufacturer, crop, or formulation), product_name (string|null; the printed product or trade name; keep it as a separate field and it may equal brand when the same visible trade name serves both roles), manufacturer (string|null; preserve the specific legal entity printed and do not substitute a parent company or local subsidiary), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null; null when absent, unreadable, or uncertain; never derive one), crop_claims (string[]), other_text (string[]), supporting_text (string[] of short verbatim label excerpts supporting extracted values), uncertainties (string[] naming unclear or missing fields and why), confidence (number from 0 to 1), readable (boolean). Never invent or infer missing values. readable means the label text can be transcribed, not that every field is complete. This is transcription only, not an approval or safety decision.`;
 
 export async function handleScanRequest(
   request: Request,
@@ -177,6 +177,10 @@ function normalize(value: unknown): LabelExtraction {
   const brand = stringOrNull(raw["brand"], 160);
   const productName = stringOrNull(raw["product_name"], 160);
   const supportingText = stringList(raw["supporting_text"], 20);
+  const manufacturer = normalizeManufacturer(
+    stringOrNull(raw["manufacturer"], 160),
+    supportingText,
+  );
   const uncertainties = stringList(raw["uncertainties"], 20);
   const normalizedConfidence = Number.isFinite(confidence)
     ? Math.max(0, Math.min(1, confidence))
@@ -184,7 +188,7 @@ function normalize(value: unknown): LabelExtraction {
   const extraction: LabelExtraction = {
     brand,
     product_name: productName,
-    manufacturer: stringOrNull(raw["manufacturer"], 160),
+    manufacturer,
     active_ingredients: ingredients,
     formulation: stringOrNull(raw["formulation"], 80),
     strength: stringOrNull(raw["strength"], 120),
@@ -207,6 +211,19 @@ function normalize(value: unknown): LabelExtraction {
       ? "uncertain"
       : "detected";
   return extraction;
+}
+
+function normalizeManufacturer(value: string | null, supportingText: string[]): string | null {
+  if (!value) return null;
+
+  // Canonicalize only the Indian legal entity when the same entity is explicitly
+  // present in the supporting label text. A parent-company name is left intact.
+  const indiaEntity = /\bSumitomo\s+Chemical\s+India\s+(?:Ltd|Limited)\.?(?![A-Za-z])/i;
+  if (indiaEntity.test(value) && supportingText.some((line) => indiaEntity.test(line))) {
+    return "Sumitomo Chemical India Ltd.";
+  }
+
+  return value;
 }
 
 function isScanError(error: unknown): error is Error & { message: ScanError } {

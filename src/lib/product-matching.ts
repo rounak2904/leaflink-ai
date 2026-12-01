@@ -66,6 +66,24 @@ export type ProductMatchResult = {
   candidates: ProductMatchCandidate[];
 };
 
+/** True only for a complete, non-conflicting text match against a local demo entry. */
+export function hasCompleteDemoIdentityMatch(result: ProductMatchResult): boolean {
+  if (result.status === "conflict") return false;
+  const requiredFields: ProductMatchCandidate["matchedFields"][number][] = [
+    "productName",
+    "activeIngredients",
+    "strength",
+    "formulation",
+  ];
+
+  return result.candidates.some(
+    (candidate) =>
+      candidate.isDemo &&
+      candidate.conflictingFields.length === 0 &&
+      requiredFields.every((field) => candidate.matchedFields.includes(field)),
+  );
+}
+
 function normalizeText(value: string): string {
   return value
     .normalize("NFKC")

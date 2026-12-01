@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { CatalogueSourceDocument } from "@/lib/catalogue-governance";
-import { matchPesticideIdentity, type PesticideReference } from "@/lib/product-matching";
+import {
+  hasCompleteDemoIdentityMatch,
+  matchPesticideIdentity,
+  type PesticideReference,
+} from "@/lib/product-matching";
+import { BORNEO_DEMO_REFERENCE } from "@/lib/demo-pesticide-catalogue";
 
 // Clearly synthetic test-only reference data; never use it for a regulatory decision.
 const syntheticEvidence: CatalogueSourceDocument = {
@@ -125,6 +130,37 @@ describe("multi-field pesticide identity matching", () => {
     expect(result.candidates[0]?.reviewStatus).toBe("pending_review");
     expect(result.regulatoryVerificationStatus).toBe("unknown");
   });
+  it("keeps a BORNEO candidate with no registration evidence unverified and non-green", () => {
+    const result = matchPesticideIdentity(
+      {
+        productName: "BORNEO",
+        activeIngredients: ["Etoxazole"],
+        strength: "10%",
+        formulation: "SC",
+        registrationNumber: null,
+        manufacturer: "SUMITOMO CHEMICAL CO., LTD.",
+      },
+      [
+        syntheticReference({
+          product_name: "BORNEO",
+          registration_number: null,
+          manufacturer: "SUMITOMO CHEMICAL CO., LTD.",
+          active_ingredient: "Etoxazole",
+          formulation: "SC",
+          strength: "10%",
+          is_combination: false,
+          review_status: "candidate",
+          reviewed_by: null,
+          reviewed_at: null,
+        }),
+      ],
+    );
+
+    expect(result.status).toBe("possible");
+    expect(result.candidates[0]?.reviewStatus).toBe("candidate");
+    expect(result.regulatoryVerificationStatus).toBe("unknown");
+    expect(JSON.stringify(result)).not.toContain("GREEN");
+  });
 
   it("does not call a reviewed identity exact when supporting source documentation is missing", () => {
     const result = matchPesticideIdentity(syntheticInput, [
@@ -200,5 +236,26 @@ describe("multi-field pesticide identity matching", () => {
     expect(result.status).toBe("exact");
     expect(result.candidates[0]?.reference.registration_number).toBe("REG-12345");
     expect(result.candidates.some((candidate) => candidate.status === "conflict")).toBe(true);
+  });
+
+  it("matches BORNEO demo identity fields while leaving regulatory status CHECK NEEDED", () => {
+    const result = matchPesticideIdentity(
+      {
+        productName: "BORNEO",
+        activeIngredients: ["Etoxazole"],
+        strength: "10%",
+        formulation: "SC",
+        registrationNumber: null,
+      },
+      [BORNEO_DEMO_REFERENCE],
+    );
+
+    expect(result.status).toBe("possible");
+    expect(result.candidates[0]?.matchedFields).toEqual(
+      expect.arrayContaining(["productName", "activeIngredients", "strength", "formulation"]),
+    );
+    expect(hasCompleteDemoIdentityMatch(result)).toBe(true);
+    expect(result.regulatoryVerificationStatus).toBe("unknown");
+    expect(result.candidates[0]).toMatchObject({ isDemo: true, reviewStatus: "candidate" });
   });
 });

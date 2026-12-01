@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 
 import { supabase } from "@/integrations/supabase/client";
-import { matchPesticideIdentity } from "@/lib/product-matching";
+import { hasCompleteDemoIdentityMatch, matchPesticideIdentity } from "@/lib/product-matching";
 import type { IdentityMatchStatus } from "@/lib/product-matching";
+import { BORNEO_DEMO_REFERENCE } from "@/lib/demo-pesticide-catalogue";
 import { StructuredLabelReview } from "@/components/StructuredLabelReview";
 import { extractLabelFields } from "@/lib/label-extraction";
 import {
@@ -1173,7 +1174,7 @@ function GrowerDiary({
       setReferenceLookupState("failed");
       return;
     }
-    setPesticideReferences(data ?? []);
+    setPesticideReferences([...(data ?? []), BORNEO_DEMO_REFERENCE]);
     setReferenceLookupState("loaded");
   };
   const stopCamera = () => {
@@ -1647,7 +1648,11 @@ function GrowerDiary({
                     ? "তথ্যসূত্র পাওয়া যায়নি"
                     : "Reference lookup unavailable"
                   : identityMatch
-                    ? identityLabel[identityMatch.status][language === "bn" ? 0 : 1]
+                    ? hasCompleteDemoIdentityMatch(identityMatch)
+                      ? language === "bn"
+                        ? "পণ্যের পরিচয় মিলেছে · শুধুমাত্র ডেমো ক্যাটালগ"
+                        : "Product identity matched · demo catalogue only"
+                      : identityLabel[identityMatch.status][language === "bn" ? 0 : 1]
                     : language === "bn"
                       ? "যাচাই বাকি"
                       : "Not checked yet"}
