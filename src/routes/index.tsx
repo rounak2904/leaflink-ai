@@ -469,7 +469,11 @@ function FarmerExperience(props: {
             <h2 className="text-xl font-bold">{tr.passport}</h2>
             {ownLots[0] ? (
               <div className="mt-3 flex items-center gap-4">
-                <QRCodeSVG value={`${location.origin}/?passport=${ownLots[0].id}`} size={72} />
+                <QRCodeSVG
+                  value={`${location.origin}/?passport=${ownLots[0].id}`}
+                  size={72}
+                  includeMargin
+                />
                 <button className="min-h-12 underline" onClick={() => open(ownLots[0]!)}>
                   {tr.view} · {ownLots[0].grade}
                 </button>
@@ -578,7 +582,11 @@ function FarmerExperience(props: {
             <article key={l.id} className="mt-3 rounded-xl bg-white p-4">
               <div className="flex items-center gap-3">
                 <span id={`passport-qr-${l.id}`}>
-                  <QRCodeSVG value={`${location.origin}/?passport=${l.id}`} size={72} />
+                  <QRCodeSVG
+                    value={`${location.origin}/?passport=${l.id}`}
+                    size={72}
+                    includeMargin
+                  />
                 </span>
                 <b>
                   {l.grade} · {plots.find((p) => p.id === l.plot_id)?.name}
@@ -890,7 +898,7 @@ function Passport({
               </p>
             </div>
             <span id={`passport-qr-${lot.id}`}>
-              <QRCodeSVG value={url} size={92} />
+              <QRCodeSVG value={url} size={92} includeMargin />
             </span>
           </div>
           <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
