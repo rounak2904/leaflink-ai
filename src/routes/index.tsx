@@ -1045,6 +1045,10 @@ function GrowerDiary({
             "স্ক্যানার এখনো চালু করা হয়নি।",
             "Label scanning is not configured yet.",
           ],
+          invalid_provider_configuration: [
+            "স্ক্যানারের মডেল সেটিং ঠিক নেই। সহায়তা নিন।",
+            "The scanner model configuration is unsupported. Please ask for help.",
+          ],
           unsupported_image_type: ["এই ছবির ধরন সমর্থিত নয়।", "This image type is not supported."],
           invalid_image_size: ["ছবিটি ৫ MB-এর মধ্যে রাখুন।", "Image must be 5 MB or smaller."],
           invalid_multipart: [
@@ -1465,7 +1469,8 @@ function GrowerDiary({
             <p className="text-5xl text-emerald-700">✓</p>
             <p className="mt-3 text-2xl font-bold text-emerald-900">{copy.saved}</p>
             <p className="mt-2 text-slate-700">
-              {result.product_name ?? result.brand} · {status.title === "CHECK NEEDED" ? copy.check : status.title}
+              {result.product_name ?? result.brand} ·{" "}
+              {status.title === "CHECK NEEDED" ? copy.check : status.title}
             </p>
             <button
               onClick={resetScan}

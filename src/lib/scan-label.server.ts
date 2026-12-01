@@ -17,7 +17,8 @@ export type ScanEnv = {
 };
 export type Fetcher = typeof fetch;
 
-const prompt = `Transcribe only text visibly printed on this pesticide label. Return JSON only with brand (string|null; only text explicitly labelled Brand), product_name (string|null; only text explicitly labelled Product name or Trade name), manufacturer (string|null), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null), crop_claims (string[]), other_text (string[]), supporting_text (string[] of short verbatim label excerpts supporting extracted values), uncertainties (string[] naming unclear or missing fields and why), confidence (number from 0 to 1), readable (boolean). Keep brand and product_name separate; never copy one into the other. Never infer missing values. readable means the label text can be transcribed, not that every field is complete. This is transcription only, not an approval or safety decision.`;
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const prompt = `Transcribe only text visibly printed on this pesticide label. Return JSON only with brand (string|null; only text explicitly labelled Brand), product_name (string|null; the prominent printed product or trade name, even if the label does not explicitly identify a brand; null if unclear), manufacturer (string|null), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null), crop_claims (string[]), other_text (string[]), supporting_text (string[] of short verbatim label excerpts supporting extracted values), uncertainties (string[] naming unclear or missing fields and why), confidence (number from 0 to 1), readable (boolean). Keep brand and product_name separate; never copy one into the other or infer a brand from a product name. Never infer missing values. readable means the label text can be transcribed, not that every field is complete. This is transcription only, not an approval or safety decision.`;
 
 export async function handleScanRequest(
   request: Request,
@@ -49,9 +50,17 @@ export async function handleScanRequest(
   for (const byte of bytes) binary += String.fromCharCode(byte);
   const base64 = btoa(binary);
   const calls: Array<() => Promise<unknown>> = [];
-  if (env["GEMINI_API_KEY"]) calls.push(() => gemini(env, image.type, base64, fetcher));
+  const hasObsoleteGeminiModel = Boolean(
+    env["GEMINI_API_KEY"] && env["GEMINI_MODEL"] && env["GEMINI_MODEL"] !== GEMINI_MODEL,
+  );
+  if (hasObsoleteGeminiModel && !env["GROQ_API_KEY"])
+    return respond({ error: "invalid_provider_configuration", readable: false }, 503);
+  if (env["GEMINI_API_KEY"] && !hasObsoleteGeminiModel)
+    calls.push(() => gemini(env, image.type, base64, fetcher));
   if (env["GROQ_API_KEY"]) calls.push(() => groq(env, image.type, base64, fetcher));
-  let error: ScanError = "provider_unavailable";
+  let error: ScanError = hasObsoleteGeminiModel
+    ? "invalid_provider_configuration"
+    : "provider_unavailable";
   for (const call of calls) {
     try {
       const extraction = normalize(await call());
@@ -84,8 +93,7 @@ async function post(fetcher: Fetcher, url: string, init: RequestInit): Promise<R
 }
 
 async function gemini(env: ScanEnv, mime: string, data: string, fetcher: Fetcher) {
-  const model = env["GEMINI_MODEL"] || "gemini-3.5-flash-lite";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
   const response = await post(fetcher, url, {
     method: "POST",
     headers: {
@@ -206,6 +214,7 @@ function isScanError(error: unknown): error is Error & { message: ScanError } {
     error instanceof Error &&
     [
       "invalid_provider_credentials",
+      "invalid_provider_configuration",
       "provider_timeout",
       "provider_unavailable",
       "invalid_provider_response",

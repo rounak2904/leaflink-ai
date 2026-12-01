@@ -1,6 +1,6 @@
 # Scanner provider secrets
 
-The server route reads GEMINI_API_KEY and GROQ_API_KEY. At least one must be configured. GEMINI_MODEL and GROQ_MODEL are optional; Gemini defaults to `gemini-3.5-flash-lite`. Keep provider credentials server-only; never use VITE_ prefixes. The Gemini key is sent to Google in the `x-goog-api-key` request header, not in a URL.
+The server route reads GEMINI_API_KEY and GROQ_API_KEY. At least one must be configured. Gemini uses the fixed `gemini-3.5-flash-lite` model. `GEMINI_MODEL` may be omitted or set to that exact value; any other value is rejected instead of silently selecting an obsolete model. GROQ_MODEL remains optional. Keep provider credentials server-only; never use VITE_ prefixes. The Gemini key is sent to Google in the `x-goog-api-key` request header, not in a URL.
 
 For local development, copy the names and safe placeholders from .env.example into .env, then replace placeholders locally. .env and .dev.vars are ignored by Git.
 
