@@ -2,9 +2,13 @@
 
 **Every leaf has a story. Now it has a record.**
 
+![LeafLink brand and farmer-first traceability](public/brand/readme-hero.png)
+
 LeafLink is a farmer-first tea traceability and recordkeeping MVP for North Bengal. Growers can keep plot-level spray records and share a public Leaf Passport for a tea lot. Buyers can browse available demo lots and send enquiries.
 
 Project lead and maintainer: **Rounak Chakraborty**.
+
+The original transparent logo is preserved at `assets/brand/leaflink-logo-source.png` and served from `public/brand/`. Brand colors: ink `#0B2530`, leaf green `#23735B`, warm amber `#E9A957`, and off-white `#F4F7F3`.
 
 ## What is included
 

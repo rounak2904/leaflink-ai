@@ -11,6 +11,10 @@
 
 @custom-variant dark (&:is(.dark *));
 
+html[lang="bn"] body {
+  font-family: "Hind Siliguri", ui-sans-serif, system-ui, sans-serif;
+}
+
 /*
  * Design system definition.
  *
