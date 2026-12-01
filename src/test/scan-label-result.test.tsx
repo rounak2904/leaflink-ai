@@ -6,6 +6,7 @@ import type { LabelExtraction } from "@/lib/scan-label.types";
 
 const extraction: LabelExtraction = {
   brand: "Example label product",
+  product_name: "Example label product 25 EC",
   manufacturer: "Example manufacturer",
   active_ingredients: [{ name: "Example active ingredient", confidence: 0.9 }],
   formulation: "EC",
@@ -13,7 +14,10 @@ const extraction: LabelExtraction = {
   registration_number: "REG-123",
   crop_claims: [],
   other_text: [],
+  supporting_text: ["Product name: Example label product 25 EC"],
+  uncertainties: [],
   confidence: 0.9,
+  extraction_status: "detected",
   readable: true,
 };
 
@@ -23,6 +27,8 @@ describe("scanner technical information", () => {
 
     expect(screen.getByText("Technical information").closest("details")).toHaveAttribute("open");
     expect(screen.getByText("Example label product")).toBeVisible();
+    expect(screen.getByText("Example label product 25 EC")).toBeVisible();
+    expect(screen.getByText("Supporting label text")).toBeVisible();
     expect(screen.getByText("Example active ingredient")).toBeVisible();
     expect(screen.getByText("25 g/L")).toBeVisible();
     expect(screen.getByText("EC")).toBeVisible();

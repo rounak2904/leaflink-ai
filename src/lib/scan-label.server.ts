@@ -1,7 +1,14 @@
 export const MAX_LABEL_BYTES = 5 * 1024 * 1024;
 export const LABEL_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 import type { LabelExtraction, LabelIngredient, ScanError, ScanResponse } from "./scan-label.types";
-export type { LabelExtraction, LabelIngredient, ScanError, ScanResponse } from "./scan-label.types";
+import { canOpenFarmerReview } from "./scan-label.types";
+export type {
+  LabelExtraction,
+  LabelExtractionStatus,
+  LabelIngredient,
+  ScanError,
+  ScanResponse,
+} from "./scan-label.types";
 export type ScanEnv = {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
@@ -10,7 +17,7 @@ export type ScanEnv = {
 };
 export type Fetcher = typeof fetch;
 
-const prompt = `Read only text visibly printed on this pesticide product label. Return JSON only with brand (string|null), manufacturer (string|null), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null), crop_claims (string[]), other_text (string[]), confidence (number), readable (boolean). Never infer missing values. If unclear, readable=false. This is transcription only, not an approval or safety decision.`;
+const prompt = `Transcribe only text visibly printed on this pesticide label. Return JSON only with brand (string|null; only text explicitly labelled Brand), product_name (string|null; only text explicitly labelled Product name or Trade name), manufacturer (string|null), active_ingredients (array of {name:string,confidence:number}), formulation (string|null), strength (string|null), registration_number (string|null), crop_claims (string[]), other_text (string[]), supporting_text (string[] of short verbatim label excerpts supporting extracted values), uncertainties (string[] naming unclear or missing fields and why), confidence (number from 0 to 1), readable (boolean). Keep brand and product_name separate; never copy one into the other. Never infer missing values. readable means the label text can be transcribed, not that every field is complete. This is transcription only, not an approval or safety decision.`;
 
 export async function handleScanRequest(
   request: Request,
@@ -152,12 +159,23 @@ function normalize(value: unknown): LabelExtraction {
     typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
   const stringList = (v: unknown, max: number) =>
     Array.isArray(v)
-      ? v.filter((item): item is string => typeof item === "string").slice(0, max)
+      ? v
+          .filter((item): item is string => typeof item === "string")
+          .slice(0, max)
+          .map((item) => item.trim().slice(0, 240))
+          .filter(Boolean)
       : [];
   const confidence = Number(raw["confidence"]);
   const brand = stringOrNull(raw["brand"], 160);
-  return {
+  const productName = stringOrNull(raw["product_name"], 160);
+  const supportingText = stringList(raw["supporting_text"], 20);
+  const uncertainties = stringList(raw["uncertainties"], 20);
+  const normalizedConfidence = Number.isFinite(confidence)
+    ? Math.max(0, Math.min(1, confidence))
+    : 0;
+  const extraction: LabelExtraction = {
     brand,
+    product_name: productName,
     manufacturer: stringOrNull(raw["manufacturer"], 160),
     active_ingredients: ingredients,
     formulation: stringOrNull(raw["formulation"], 80),
@@ -165,9 +183,22 @@ function normalize(value: unknown): LabelExtraction {
     registration_number: stringOrNull(raw["registration_number"], 100),
     crop_claims: stringList(raw["crop_claims"], 20),
     other_text: stringList(raw["other_text"], 30),
-    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0,
-    readable: raw["readable"] === true && Boolean(brand) && ingredients.length > 0,
+    supporting_text: supportingText,
+    uncertainties,
+    confidence: normalizedConfidence,
+    extraction_status: "incomplete",
+    readable: raw["readable"] === true,
   };
+  const reviewable = canOpenFarmerReview(extraction);
+  extraction.readable = reviewable;
+  extraction.extraction_status = !reviewable
+    ? "incomplete"
+    : normalizedConfidence < 0.75 ||
+        uncertainties.length > 0 ||
+        ingredients.some((ingredient) => ingredient.confidence < 0.55)
+      ? "uncertain"
+      : "detected";
+  return extraction;
 }
 
 function isScanError(error: unknown): error is Error & { message: ScanError } {

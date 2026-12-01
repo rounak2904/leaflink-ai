@@ -10,3 +10,11 @@
 - [x] Use the connected project’s ignored local frontend settings.
 - [x] Catch homepage initialization and query errors with a clear message.
 - [x] Verify the seeded growers, grower switching, and ignored-file status.
+
+## Final MVP completion sprint
+- [ ] Keep AI brand and product-name extraction separate; allow either as product identity.
+- [ ] Preserve extraction confidence, visible supporting text, and uncertainty in scan review.
+- [ ] Add fixture-backed scanner regression coverage for complete and incomplete labels.
+- [ ] Verify non-mutating marketplace, grower, passport, and mobile flows; avoid changing demo data.
+- [ ] Run typecheck, full tests, changed-file lint, production build, smoke checks, and review the diff.
+- [ ] Commit the verified changes; do not publish or push.

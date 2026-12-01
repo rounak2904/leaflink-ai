@@ -1,9 +1,12 @@
 // @vitest-environment node
+import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { handleScanRequest, MAX_LABEL_BYTES, type ScanEnv } from "@/lib/scan-label.server";
+import { canOpenFarmerReview } from "@/lib/scan-label.types";
 
 const valid = {
   brand: "Leaf Guard",
+  product_name: "Leaf Guard 10 SC",
   manufacturer: "Example Ltd",
   active_ingredients: [{ name: "Example active", confidence: 0.9 }],
   formulation: "SC",
@@ -11,6 +14,8 @@ const valid = {
   registration_number: null,
   crop_claims: [],
   other_text: [],
+  supporting_text: ["Brand: Leaf Guard", "Product name: Leaf Guard 10 SC"],
+  uncertainties: [],
   confidence: 0.9,
   readable: true,
 };
@@ -44,16 +49,103 @@ describe("POST /api/scan-label contract", () => {
     const response = await res.json();
     expect(response).toMatchObject({
       brand: "Leaf Guard",
+      product_name: "Leaf Guard 10 SC",
       manufacturer: "Example Ltd",
       readable: true,
+      extraction_status: "detected",
       active_ingredients: [{ name: "Example active", confidence: 0.9 }],
       strength: "10%",
       formulation: "SC",
+      supporting_text: ["Brand: Leaf Guard", "Product name: Leaf Guard 10 SC"],
     });
     expect(providerCalls[0]?.url).toContain("/models/gemini-3.5-flash-lite:generateContent");
     expect(providerCalls[0]?.url).not.toContain(apiKey);
     expect(providerCalls[0]?.headers.get("x-goog-api-key")).toBe(apiKey);
     expect(JSON.stringify(response)).not.toContain(apiKey);
+  });
+  it("sends the fictional clean-label fixture and preserves product name without inventing a brand", async () => {
+    const fixtureBytes = await readFile(
+      new URL("../../public/test-fixtures/leaflink-label-clean.png", import.meta.url),
+    );
+    const fixtureImage = new Uint8Array(fixtureBytes.length);
+    fixtureImage.set(fixtureBytes);
+    const file = new File([fixtureImage], "leaflink-label-clean.png", { type: "image/png" });
+    let uploadedImageLength = 0;
+    const fixtureExtraction = {
+      ...valid,
+      brand: null,
+      product_name: "TEST FIELD SPRAY",
+      supporting_text: ["Product name: TEST FIELD SPRAY", "Active ingredients: Example active"],
+    };
+    const response = await handleScanRequest(request(file), { GEMINI_API_KEY: "test-key" }, async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        contents?: Array<{ parts?: Array<{ inline_data?: { data?: string; mime_type?: string } }> }>;
+      };
+      const imagePart = body.contents?.[0]?.parts?.[1]?.inline_data;
+      expect(imagePart?.mime_type).toBe("image/png");
+      uploadedImageLength = imagePart?.data?.length ?? 0;
+      return providerJson(JSON.stringify(fixtureExtraction));
+    });
+
+    expect(uploadedImageLength).toBeGreaterThan(1000);
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({
+      brand: null,
+      product_name: "TEST FIELD SPRAY",
+      readable: true,
+      extraction_status: "detected",
+    });
+  });
+  it("opens farmer review with a product name when brand is absent", async () => {
+    const productOnly = { ...valid, brand: null, product_name: "TEST FIELD SPRAY" };
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      fetchMock(providerJson(JSON.stringify(productOnly))),
+    );
+
+    const result = await response.json();
+    expect(result).toMatchObject({ brand: null, product_name: "TEST FIELD SPRAY", readable: true });
+    expect(canOpenFarmerReview(result)).toBe(true);
+  });
+  it("blocks farmer review when active ingredients are missing", async () => {
+    const noIngredients = { ...valid, active_ingredients: [] };
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      fetchMock(providerJson(JSON.stringify(noIngredients))),
+    );
+
+    const result = await response.json();
+    expect(result).toMatchObject({ product_name: "Leaf Guard 10 SC", readable: false });
+    expect(result.extraction_status).toBe("incomplete");
+    expect(canOpenFarmerReview(result)).toBe(false);
+  });
+  it("preserves low-confidence extraction and supporting evidence as uncertain", async () => {
+    const uncertain = {
+      ...valid,
+      confidence: 0.42,
+      active_ingredients: [{ name: "Example active", confidence: 0.42 }],
+      supporting_text: ["Product name: Leaf Guard 10 SC", "Composition: Example active?"],
+      uncertainties: ["active_ingredients: final characters unclear"],
+    };
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      fetchMock(providerJson(JSON.stringify(uncertain))),
+    );
+
+    const result = await response.json();
+    expect(result).toMatchObject({
+      readable: true,
+      extraction_status: "uncertain",
+      confidence: 0.42,
+      active_ingredients: [{ name: "Example active", confidence: 0.42 }],
+      supporting_text: uncertain.supporting_text,
+      uncertainties: uncertain.uncertainties,
+    });
+    expect(canOpenFarmerReview(result)).toBe(true);
   });
   it("rejects invalid MIME", async () => {
     const res = await handleScanRequest(

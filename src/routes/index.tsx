@@ -17,6 +17,7 @@ import {
 import type { PesticideReference } from "@/lib/product-matching";
 import type { PaddleOcrResult } from "@/lib/paddle-ocr.types";
 import type { ScanResponse } from "@/lib/scan-label.types";
+import { canOpenFarmerReview } from "@/lib/scan-label.types";
 
 type Lot = {
   id: string;
@@ -90,13 +91,28 @@ export function ScanTechnicalInformation({
       ? `${Math.round(result.confidence * 100)}%`
       : missing;
   const fields = [
-    [bengali ? "পণ্যের নাম" : "Product name", result.brand],
+    [bengali ? "পণ্যের নাম" : "Product name", result.product_name],
+    [bengali ? "ব্র্যান্ড" : "Brand", result.brand],
     [bengali ? "প্রস্তুতকারক" : "Manufacturer", result.manufacturer],
     [bengali ? "সক্রিয় উপাদান" : "Active ingredient(s)", ingredients],
     [bengali ? "শক্তি / ঘনত্ব" : "Strength / concentration", result.strength],
     [bengali ? "ফর্মুলেশন" : "Formulation", result.formulation],
     [bengali ? "নিবন্ধন নম্বর" : "Registration number", result.registration_number],
     [bengali ? "স্ক্যানের আত্মবিশ্বাস" : "Scan confidence", confidence],
+    [
+      bengali ? "উত্তোলনের অবস্থা" : "Extraction status",
+      result.extraction_status === "detected"
+        ? bengali
+          ? "শনাক্ত হয়েছে"
+          : "Detected"
+        : result.extraction_status === "uncertain"
+          ? bengali
+            ? "অনিশ্চিত"
+            : "Uncertain"
+          : bengali
+            ? "অসম্পূর্ণ"
+            : "Incomplete",
+    ],
   ] as const;
 
   return (
@@ -113,6 +129,22 @@ export function ScanTechnicalInformation({
             </dd>
           </div>
         ))}
+        {result.supporting_text.length > 0 && (
+          <div className="sm:col-span-2">
+            <dt className="font-semibold text-slate-600">
+              {bengali ? "লেবেলের সমর্থনকারী লেখা" : "Supporting label text"}
+            </dt>
+            <dd className="mt-1 break-words">{result.supporting_text.join(" · ")}</dd>
+          </div>
+        )}
+        {result.uncertainties.length > 0 && (
+          <div className="sm:col-span-2" role="status">
+            <dt className="font-semibold text-amber-900">
+              {bengali ? "যাচাইয়ের অনিশ্চয়তা" : "Extraction uncertainties"}
+            </dt>
+            <dd className="mt-1 break-words">{result.uncertainties.join(" · ")}</dd>
+          </div>
+        )}
       </dl>
     </details>
   );
@@ -1046,7 +1078,7 @@ function GrowerDiary({
         setScanState("failed");
         return;
       }
-      if (!payload.readable || !payload.brand || !payload.active_ingredients.length) {
+      if (!canOpenFarmerReview(payload)) {
         setMessage(
           language === "bn"
             ? "লেবেলটি পড়া যায়নি। পরিষ্কার ছবি তুলুন।"
@@ -1094,13 +1126,15 @@ function GrowerDiary({
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!result?.readable || !result.brand || !result.active_ingredients.length) return;
+    if (!result || !canOpenFarmerReview(result)) return;
+    const productName = result.product_name?.trim() || result.brand?.trim() || "";
+    if (!productName) return;
     const form = new FormData(event.currentTarget);
     const ingredient = result.active_ingredients.map((item) => item.name).join(" + ");
     const { error } = await supabase.from("sprays").insert({
       grower_id: growerId,
       plot_id: plotId,
-      product_name: result.brand,
+      product_name: productName,
       active_ingredient: ingredient,
       // The legacy column has no CHECK_NEEDED value. UNREADABLE is retained as
       // its conservative, non-approval fallback until Lovable updates the schema.
@@ -1125,7 +1159,7 @@ function GrowerDiary({
   const identityMatch = result
     ? matchPesticideIdentity(
         {
-          productName: result.brand,
+          productName: result.product_name ?? result.brand,
           activeIngredients: result.active_ingredients.map((item) => item.name),
           strength: result.strength,
           formulation: result.formulation,
@@ -1328,7 +1362,9 @@ function GrowerDiary({
         {(scanState === "result" || scanState === "confirmed") && result && (
           <div>
             <p className="text-center text-lg text-slate-600">{copy.found}</p>
-            <h3 className="mt-2 text-center text-4xl font-bold">{result.brand}</h3>
+            <h3 className="mt-2 text-center text-4xl font-bold">
+              {result.product_name ?? result.brand}
+            </h3>
             <div className={`mt-6 rounded-xl border-2 p-5 text-center ${status.className}`}>
               <p className="text-2xl font-bold">
                 {language === "bn" ? status.bangla : status.title}
@@ -1429,7 +1465,7 @@ function GrowerDiary({
             <p className="text-5xl text-emerald-700">✓</p>
             <p className="mt-3 text-2xl font-bold text-emerald-900">{copy.saved}</p>
             <p className="mt-2 text-slate-700">
-              {result.brand} · {status.title === "CHECK NEEDED" ? copy.check : status.title}
+              {result.product_name ?? result.brand} · {status.title === "CHECK NEEDED" ? copy.check : status.title}
             </p>
             <button
               onClick={resetScan}
