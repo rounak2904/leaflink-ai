@@ -10,6 +10,12 @@
 
 **A digital traceability platform built to connect tea growers, their harvests, and buyers through transparent records.**
 
+<p align="center">
+  <a href="https://tanstack-start-ts.vayora-web-studio.workers.dev">
+    <img src="https://img.shields.io/badge/🌐_LIVE_DEMO-EXPLORE_LEAFLINK-15803D?style=for-the-badge" alt="Live Demo">
+  </a>
+</p>
+
 <br />
 
 [![GitHub Repository](https://img.shields.io/badge/GitHub-Repository-181717?style=for-the-badge&logo=github)](https://github.com/rounak2904/leaflink-ai)
