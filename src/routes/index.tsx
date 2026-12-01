@@ -2,7 +2,17 @@ import { createFileRoute } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
 import { createClientOnlyFn } from "@tanstack/react-start";
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Home, ScanLine, ClipboardList, QrCode, Share2, Download, Copy } from "lucide-react";
+import {
+  Home,
+  ScanLine,
+  ClipboardList,
+  QrCode,
+  Share2,
+  Download,
+  Copy,
+  ShoppingBag,
+  MapPinned,
+} from "lucide-react";
 
 import { supabase } from "@/integrations/supabase/client";
 import { matchPesticideIdentity } from "@/lib/product-matching";
@@ -41,6 +51,8 @@ type Spray = {
 };
 type Language = "bn" | "en";
 type ReadableScan = Extract<ScanResponse, { brand: string | null }>;
+type Screen =
+  "home" | "scan" | "records" | "passports" | "passport" | "create-lot" | "marketplace" | "plots";
 
 const scanLabelLocally = createClientOnlyFn(async (image: Blob) => {
   const startedAt = performance.now();
@@ -62,13 +74,16 @@ export const Route = createFileRoute("/")({
         name: "description",
         content: "Farmer-first tea traceability and recordkeeping for North Bengal.",
       },
+      { name: "theme-color", content: "#0B2530" },
       { property: "og:title", content: "LeafLink — Every leaf has a story" },
       {
         property: "og:description",
         content: "Farmer-first tea traceability and recordkeeping for North Bengal.",
       },
+      { property: "og:image", content: "/brand/social-preview.png" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "twitter:image", content: "/brand/social-preview.png" },
     ],
   }),
 });
@@ -156,10 +171,10 @@ function Index() {
   const [plots, setPlots] = useState<Plot[]>([]);
   const [selectedLotId, setSelectedLotId] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState(false);
+  const [dataLoaded, setDataLoaded] = useState(false);
+  const [passportNotFound, setPassportNotFound] = useState(false);
   const [language, setLanguage] = useState<"bn" | "en">("bn");
-  const [screen, setScreen] = useState<
-    "home" | "scan" | "records" | "passports" | "passport" | "create-lot"
-  >("home");
+  const [screen, setScreen] = useState<Screen>("home");
   const [growerId, setGrowerId] = useState("");
   const [sprays, setSprays] = useState<Spray[]>([]);
   const [passportLot, setPassportLot] = useState<Lot | null>(null);
@@ -186,20 +201,35 @@ function Index() {
       ]);
       if (lotResult.error || growerResult.error || plotResult.error) {
         setConnectionError(true);
+        setDataLoaded(true);
         return;
       }
       setLots(lotResult.data ?? []);
       setGrowers(growerResult.data ?? []);
       setPlots(plotResult.data ?? []);
       setConnectionError(false);
+      setDataLoaded(true);
     } catch {
       setConnectionError(true);
+      setDataLoaded(true);
     }
   };
   useEffect(() => {
     setSelectedLotId(new URLSearchParams(window.location.search).get("passport"));
     void load();
   }, []);
+  useEffect(() => {
+    if (!selectedLotId || !dataLoaded) return;
+    const lot = lots.find((item) => item.id === selectedLotId);
+    if (lot) {
+      setPassportNotFound(false);
+      setPassportLot(lot);
+      setScreen("passport");
+      return;
+    }
+    setPassportNotFound(true);
+    setScreen("passport");
+  }, [dataLoaded, lots, selectedLotId]);
   useEffect(() => {
     if (!growerId && growers.length) {
       setGrowerId(growers[0]!.id);
@@ -235,7 +265,15 @@ function Index() {
         localStorage.setItem("leaflink-language", v);
       }}
       screen={screen}
-      setScreen={setScreen}
+      setScreen={(next) => {
+        setScreen(next);
+        if (next === "passport") setPassportNotFound(false);
+        if (next !== "passport") {
+          setSelectedLotId(null);
+          setPassportNotFound(false);
+          if (window.location.search.includes("passport=")) history.pushState({}, "", "/");
+        }
+      }}
       connectionError={connectionError}
       growers={growers}
       plots={plots}
@@ -252,6 +290,7 @@ function Index() {
       }}
       passportLot={passportLot}
       setPassportLot={setPassportLot}
+      passportNotFound={passportNotFound}
       pendingPlot={pendingPlot}
       setPendingPlot={setPendingPlot}
     />
@@ -261,8 +300,8 @@ function Index() {
 function FarmerExperience(props: {
   language: "bn" | "en";
   setLanguage: (v: "bn" | "en") => void;
-  screen: "home" | "scan" | "records" | "passports" | "passport" | "create-lot";
-  setScreen: (v: "home" | "scan" | "records" | "passports" | "passport" | "create-lot") => void;
+  screen: Screen;
+  setScreen: (v: Screen) => void;
   connectionError: boolean;
   growers: Grower[];
   plots: Plot[];
@@ -273,6 +312,7 @@ function FarmerExperience(props: {
   refresh: () => Promise<void>;
   passportLot: Lot | null;
   setPassportLot: (v: Lot | null) => void;
+  passportNotFound: boolean;
   pendingPlot: string;
   setPendingPlot: (v: string) => void;
 }) {
@@ -291,6 +331,7 @@ function FarmerExperience(props: {
     refresh,
     passportLot,
     setPassportLot,
+    passportNotFound,
     pendingPlot,
     setPendingPlot,
   } = props;
@@ -301,6 +342,8 @@ function FarmerExperience(props: {
         scan: "স্ক্যান",
         records: "রেকর্ড",
         passport: "পাসপোর্ট",
+        marketplace: "চায়ের বাজার",
+        plots: "আমার জমি",
         hello: "নমস্কার",
         hero: "কীটনাশক স্ক্যান করুন",
         sub: "ছবি তুলুন। আমরা লেবেল পড়ব।",
@@ -320,6 +363,8 @@ function FarmerExperience(props: {
         scan: "Scan",
         records: "My Records",
         passport: "My Passport",
+        marketplace: "Marketplace",
+        plots: "My Plots",
         hello: "Hello",
         hero: "Scan your pesticide bottle",
         sub: "Take a photo. We will read the label.",
@@ -344,11 +389,15 @@ function FarmerExperience(props: {
   };
   const currentLot = passportLot;
   return (
-    <main className="min-h-screen bg-[#E6EFEC] pb-[calc(5rem+env(safe-area-inset-bottom))] font-sans text-[#0B2530]">
-      <header className="mx-auto flex max-w-xl items-center justify-between bg-[#0B2530] px-4 py-3 text-white">
-        <div>
-          <strong className="text-xl">পাতা-লিংক · LeafLink</strong>
-          <p className="text-xs text-emerald-100">
+    <main className="min-h-screen bg-[#F4F7F3] pb-[calc(5rem+env(safe-area-inset-bottom))] font-sans text-[#0B2530]">
+      <header className="mx-auto flex max-w-xl items-center justify-between gap-2 border-b border-[#23735B]/15 bg-[#F4F7F3] px-4 py-3">
+        <div className="min-w-0">
+          <img
+            src="/brand/leaflink-logo-primary.png"
+            alt={bn ? "পাতা-লিংক LeafLink" : "LeafLink"}
+            className="h-10 max-w-[190px] object-contain object-left"
+          />
+          <p className="text-xs text-[#23735B]">
             {bn
               ? "প্রতিটি পাতার গল্প আছে। এখন তার একটি নথি আছে।"
               : "Every leaf has a story. Now it has a record."}
@@ -361,6 +410,22 @@ function FarmerExperience(props: {
           {bn ? "English" : "বাংলা"}
         </button>
       </header>
+      <div className="mx-auto flex max-w-xl justify-end gap-2 px-4 pt-2">
+        <button
+          className="min-h-12 rounded-full border border-[#23735B]/30 px-3 text-sm"
+          onClick={() => setScreen("marketplace")}
+        >
+          <ShoppingBag size={16} className="mr-1 inline" />
+          {tr.marketplace}
+        </button>
+        <button
+          className="min-h-12 rounded-full border border-[#23735B]/30 px-3 text-sm"
+          onClick={() => setScreen("plots")}
+        >
+          <MapPinned size={16} className="mr-1 inline" />
+          {tr.plots}
+        </button>
+      </div>
       {screen === "home" && (
         <div className="mx-auto max-w-xl px-4 py-5">
           {connectionError && (
@@ -391,12 +456,12 @@ function FarmerExperience(props: {
             onClick={() => setScreen("scan")}
             className="mt-5 flex min-h-60 w-full flex-col justify-between rounded-3xl bg-[#0B2530] p-6 text-left text-white shadow-lg"
           >
-            <ScanLine size={40} className="text-[#F2B66D]" />
+            <ScanLine size={40} className="text-[#E9A957]" />
             <span>
               <span className="block text-3xl font-bold">{tr.hero}</span>
               <span className="mt-2 block text-lg">{tr.sub}</span>
             </span>
-            <span className="rounded-xl bg-[#F2B66D] p-4 text-center text-lg font-bold text-[#0B2530]">
+            <span className="rounded-xl bg-[#E9A957] p-4 text-center text-lg font-bold text-[#0B2530]">
               {tr.open}
             </span>
           </button>
@@ -446,13 +511,75 @@ function FarmerExperience(props: {
           {!sprays.length && tr.no}
         </section>
       )}
+      {screen === "marketplace" && (
+        <section className="mx-auto max-w-xl px-4 py-5">
+          <h1 className="text-2xl font-bold">{tr.marketplace}</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            {bn
+              ? "ডেমো চায়ের লট; পাসপোর্ট খুলে বিক্রেতার সঙ্গে যোগাযোগ করুন।"
+              : "Demo tea lots. Open a passport to enquire with the grower."}
+          </p>
+          {lots.length ? (
+            <div className="mt-4 grid gap-3">
+              {lots.map((lot) => (
+                <LotCard
+                  key={lot.id}
+                  lot={lot}
+                  grower={growers.find((item) => item.id === lot.grower_id)}
+                  plot={plots.find((item) => item.id === lot.plot_id)}
+                  language={lang}
+                  onSelect={(id) => {
+                    const selected = lots.find((item) => item.id === id);
+                    if (selected) open(selected);
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="mt-4 rounded-xl bg-white p-4">
+              {connectionError
+                ? bn
+                  ? "ডেটা লোড করা যায়নি।"
+                  : "Marketplace data could not be loaded."
+                : bn
+                  ? "এখন কোনো লট নেই।"
+                  : "No lots are available yet."}
+            </p>
+          )}
+        </section>
+      )}
+      {screen === "plots" && (
+        <section className="mx-auto max-w-xl px-4 py-5">
+          <h1 className="text-2xl font-bold">{tr.plots}</h1>
+          <p className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+            {bn
+              ? "বর্তমান ডেটাবেস অনুমতিতে জমির তথ্য দেখা যায়; জমি যোগ বা সম্পাদনার অনুমতি নেই।"
+              : "The current database permissions allow viewing plots only; adding or editing plots is unavailable."}
+          </p>
+          {plots
+            .filter((plot) => plot.grower_id === growerId)
+            .map((plot) => (
+              <article key={plot.id} className="mt-3 rounded-xl bg-white p-4">
+                <h2 className="font-bold">{plot.name}</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {bn ? "স্প্রে রেকর্ড" : "Spray records"}:{" "}
+                  {sprays.filter((spray) => spray.plot_id === plot.id).length} ·{" "}
+                  {bn ? "চায়ের লট" : "Tea lots"}:{" "}
+                  {ownLots.filter((lot) => lot.plot_id === plot.id).length}
+                </p>
+              </article>
+            ))}
+        </section>
+      )}
       {screen === "passports" && (
         <section className="mx-auto max-w-xl px-4 py-5">
           <h1 className="text-2xl font-bold">{tr.passport}</h1>
           {ownLots.map((l) => (
             <article key={l.id} className="mt-3 rounded-xl bg-white p-4">
               <div className="flex items-center gap-3">
-                <QRCodeSVG value={`${location.origin}/?passport=${l.id}`} size={72} />
+                <span id={`passport-qr-${l.id}`}>
+                  <QRCodeSVG value={`${location.origin}/?passport=${l.id}`} size={72} />
+                </span>
                 <b>
                   {l.grade} · {plots.find((p) => p.id === l.plot_id)?.name}
                 </b>
@@ -493,13 +620,20 @@ function FarmerExperience(props: {
                 grower_id: growerId,
                 plot_id: pendingPlot,
                 grade: String(f.get("grade")),
-                kg: Number(f.get("kg") || 1),
-                price_per_kg: 1,
+                kg: Number(f.get("kg")),
+                price_per_kg: Number(f.get("price_per_kg")),
                 ready_on: String(f.get("ready_on")),
               })
               .select("id,grower_id,plot_id,grade,kg,price_per_kg,ready_on")
               .single();
-            if (error || !data) return;
+            if (error || !data) {
+              alert(
+                bn
+                  ? "লট সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
+                  : `Lot could not be saved: ${error?.message ?? "No row returned."}`,
+              );
+              return;
+            }
             await refresh();
             open(data as Lot);
           }}
@@ -521,11 +655,36 @@ function FarmerExperience(props: {
             name="kg"
             type="number"
             min="1"
-            placeholder="Quantity (optional)"
+            required
+            placeholder={bn ? "পরিমাণ (কেজি)" : "Quantity (kg)"}
             className="mt-3 min-h-12 w-full rounded border p-3"
           />
-          <button className="mt-3 min-h-12 rounded bg-[#0B2530] px-5 text-white">Save</button>
+          <input
+            required
+            name="price_per_kg"
+            type="number"
+            min="0.01"
+            step="0.01"
+            placeholder={bn ? "প্রতি কেজির দাম" : "Price per kg"}
+            className="mt-3 min-h-12 w-full rounded border p-3"
+          />
+          <button className="mt-3 min-h-12 rounded bg-[#0B2530] px-5 text-white">
+            {bn ? "সংরক্ষণ" : "Save"}
+          </button>
         </form>
+      )}
+      {screen === "passport" && passportNotFound && (
+        <section role="alert" className="mx-auto max-w-xl px-4 py-10">
+          <h1 className="text-xl font-bold">{bn ? "পাসপোর্ট পাওয়া যায়নি" : "Passport not found"}</h1>
+          <p className="mt-2">
+            {bn
+              ? "এই লিংকের লটটি পাওয়া যায়নি বা ডেটা লোড করা যায়নি।"
+              : "The lot for this link was not found, or its data could not be loaded."}
+          </p>
+          <button className="mt-4 min-h-12 underline" onClick={() => setScreen("home")}>
+            {bn ? "হোমে ফিরুন" : "Return home"}
+          </button>
+        </section>
       )}
       {screen === "passport" && currentLot && (
         <Passport
@@ -580,48 +739,75 @@ async function shareLink(id: string, label: string) {
   else await copyLink(id);
 }
 async function saveQr(id: string) {
-  const svg = document.querySelector("#passport-qr svg") as SVGSVGElement | null;
+  const svg = document.querySelector(`#passport-qr-${CSS.escape(id)} svg`) as SVGSVGElement | null;
   if (!svg) return;
-  const blob = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `leaflink-${id}.svg`;
-  a.click();
-  URL.revokeObjectURL(url);
+  const svgText = new XMLSerializer().serializeToString(svg);
+  const svgBlob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(svgBlob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("QR image could not be rendered."));
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas is unavailable.");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!png) throw new Error("QR PNG could not be created.");
+    const pngUrl = URL.createObjectURL(png);
+    const anchor = document.createElement("a");
+    anchor.href = pngUrl;
+    anchor.download = `leaflink-${id}.png`;
+    anchor.click();
+    URL.revokeObjectURL(pngUrl);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function LotCard({
   lot,
   grower,
   plot,
+  language,
   onSelect,
 }: {
   lot: Lot;
   grower?: Grower | undefined;
   plot?: Plot | undefined;
+  language: "bn" | "en";
   onSelect: (id: string) => void;
 }) {
+  const bn = language === "bn";
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex justify-between">
         <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-800">
           {lot.grade}
         </span>
-        <span className="text-sm text-slate-500">Ready {lot.ready_on}</span>
+        <span className="text-sm text-slate-500">
+          {bn ? "প্রস্তুত" : "Ready"} {lot.ready_on}
+        </span>
       </div>
       <h3 className="mt-4 text-2xl font-semibold">{lot.kg} kg</h3>
       <p className="mt-1 text-slate-600">
-        ₹{lot.price_per_kg}/kg · {plot?.name ?? "Plot"}
+        ₹{lot.price_per_kg}/kg · {plot?.name ?? (bn ? "জমি" : "Plot")}
       </p>
       <p className="mt-4 text-sm text-slate-500">
-        {grower?.first_name ?? "Grower"}, {grower?.village ?? "North Bengal"}
+        {grower?.first_name ?? (bn ? "চাষি" : "Grower")}, {grower?.village ?? "North Bengal"}
       </p>
       <button
         onClick={() => onSelect(lot.id)}
         className="mt-5 w-full rounded bg-[#174d3b] px-3 py-2 font-medium text-white"
       >
-        View Leaf Passport
+        {bn ? "লিফ পাসপোর্ট দেখুন" : "View Leaf Passport"}
       </button>
     </article>
   );
@@ -632,27 +818,37 @@ function Passport({
   grower,
   plot,
   onClose,
+  onSubmitted,
   language = "en",
 }: {
   lot: Lot;
   grower?: Grower | undefined;
   plot?: Plot | undefined;
   onClose: () => void;
+  onSubmitted?: () => void;
   language?: "bn" | "en";
 }) {
   const [sprays, setSprays] = useState<Spray[]>([]);
   const [sent, setSent] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [historyError, setHistoryError] = useState(false);
+  const bn = language === "bn";
   useEffect(() => {
     void supabase
       .from("sprays")
       .select("id,product_name,active_ingredient,verdict,sprayed_on")
       .eq("plot_id", lot.plot_id)
       .order("sprayed_on", { ascending: false })
-      .then(({ data }) => setSprays(data ?? []));
+      .then(({ data, error }) => {
+        setHistoryError(Boolean(error));
+        setSprays(data ?? []);
+      });
   }, [lot.plot_id]);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    setSubmitError("");
     const { error } = await supabase.from("enquiries").insert({
       lot_id: lot.id,
       buyer_name: String(form.get("buyer_name")),
@@ -662,11 +858,16 @@ function Passport({
       message: String(form.get("message")),
     });
     if (error) {
-      alert("The enquiry could not be saved. Please try again.");
+      setSubmitError(
+        bn
+          ? "অনুরোধ সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
+          : "The enquiry could not be saved. Please try again.",
+      );
       return;
     }
     setSent(true);
-    event.currentTarget.reset();
+    formElement.reset();
+    onSubmitted?.();
   };
   const url = `${window.location.origin}/?passport=${lot.id}`;
   return (
@@ -675,6 +876,11 @@ function Passport({
         <article className="rounded-xl bg-white p-6 shadow-sm">
           <div className="flex justify-between gap-4">
             <div>
+              <img
+                src="/brand/leaflink-logo-primary.png"
+                alt={bn ? "পাতা-লিংক LeafLink" : "LeafLink"}
+                className="mb-3 h-8 max-w-[150px] object-contain object-left"
+              />
               <p className="text-sm font-bold tracking-widest text-emerald-800">LEAF PASSPORT</p>
               <h2 className="mt-1 text-3xl font-semibold">
                 {lot.grade} · {lot.kg} kg
@@ -683,14 +889,20 @@ function Passport({
                 {grower?.first_name}, {grower?.village} · {plot?.name}
               </p>
             </div>
-            <span id="passport-qr">
+            <span id={`passport-qr-${lot.id}`}>
               <QRCodeSVG value={url} size={92} />
             </span>
           </div>
           <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-            <strong>Record status: CHECK NEEDED.</strong> This candidate dataset is incomplete and
-            unverified. A passport records history; it does not certify safety or pesticide-free
-            status.
+            <strong>{bn ? "রেকর্ডের অবস্থা: যাচাই প্রয়োজন।" : "Record status: CHECK NEEDED."}</strong>{" "}
+            {bn ? (
+              "তথ্যভান্ডারটি অসম্পূর্ণ ও অযাচাইকৃত। পাসপোর্ট ইতিহাস নথিভুক্ত করে; এটি নিরাপত্তা বা কীটনাশকমুক্ত থাকার নিশ্চয়তা নয়।"
+            ) : (
+              <>
+                This candidate dataset is incomplete and unverified. A passport records history; it
+                does not certify safety or pesticide-free status.
+              </>
+            )}
           </div>
           <h3 className="mt-6 font-semibold">
             {language === "bn"
@@ -707,15 +919,20 @@ function Passport({
               className="min-h-12 rounded border px-3"
               onClick={() => void shareLink(lot.id, "Share")}
             >
-              Share
+              {bn ? "শেয়ার" : "Share"}
             </button>
             <button className="min-h-12 rounded border px-3" onClick={() => void copyLink(lot.id)}>
-              Copy link
+              {bn ? "লিংক কপি" : "Copy link"}
             </button>
             <button className="min-h-12 rounded border px-3" onClick={() => void saveQr(lot.id)}>
-              Download QR
+              {bn ? "QR ডাউনলোড" : "Download QR"}
             </button>
           </div>
+          {historyError && (
+            <p role="alert" className="mt-3 text-sm text-red-800">
+              {bn ? "স্প্রে ইতিহাস লোড করা যায়নি।" : "Spray history could not be loaded."}
+            </p>
+          )}
           <ul className="mt-2 divide-y text-sm">
             {sprays.length ? (
               sprays.map((s) => (
@@ -727,19 +944,32 @@ function Passport({
                 </li>
               ))
             ) : (
-              <li className="py-2 text-slate-500">No spray records listed for this plot.</li>
+              <li className="py-2 text-slate-500">
+                {bn ? "এই জমির কোনো স্প্রে রেকর্ড নেই।" : "No spray records listed for this plot."}
+              </li>
             )}
           </ul>
           <button onClick={onClose} className="mt-6 text-sm font-medium text-emerald-800">
-            Close passport
+            {bn ? "পাসপোর্ট বন্ধ করুন" : "Close passport"}
           </button>
         </article>
         <form onSubmit={submit} className="rounded-xl bg-white p-6 shadow-sm">
-          <p className="text-sm font-bold text-emerald-800">BUYER ENQUIRY</p>
-          <h3 className="mt-1 text-2xl font-semibold">Ask about this lot</h3>
+          <p className="text-sm font-bold text-emerald-800">
+            {bn ? "ক্রেতার অনুরোধ" : "BUYER ENQUIRY"}
+          </p>
+          <h3 className="mt-1 text-2xl font-semibold">
+            {bn ? "এই লট সম্পর্কে জিজ্ঞাসা করুন" : "Ask about this lot"}
+          </h3>
           {sent && (
             <p className="mt-3 rounded bg-emerald-50 p-3 text-sm">
-              Enquiry saved. The grower can review it privately.
+              {bn
+                ? "অনুরোধ সংরক্ষিত হয়েছে। চাষি ব্যক্তিগতভাবে এটি দেখতে পারবেন।"
+                : "Enquiry saved. The grower can review it privately."}
+            </p>
+          )}
+          {submitError && (
+            <p role="alert" className="mt-3 rounded bg-red-50 p-3 text-sm text-red-800">
+              {submitError}
             </p>
           )}
           <div className="mt-4 grid gap-3">
@@ -747,15 +977,19 @@ function Passport({
               required
               name="buyer_name"
               minLength={2}
-              placeholder="Your name"
+              placeholder={bn ? "আপনার নাম" : "Your name"}
               className="rounded border p-2"
             />
-            <input name="company" placeholder="Company (optional)" className="rounded border p-2" />
+            <input
+              name="company"
+              placeholder={bn ? "প্রতিষ্ঠান (ঐচ্ছিক)" : "Company (optional)"}
+              className="rounded border p-2"
+            />
             <input
               required
               name="phone"
               minLength={7}
-              placeholder="Phone number"
+              placeholder={bn ? "ফোন নম্বর" : "Phone number"}
               className="rounded border p-2"
             />
             <input
@@ -764,7 +998,7 @@ function Passport({
               type="number"
               min="1"
               max={lot.kg}
-              placeholder="Quantity (kg)"
+              placeholder={bn ? "পরিমাণ (কেজি)" : "Quantity (kg)"}
               className="rounded border p-2"
             />
             <textarea
@@ -772,15 +1006,17 @@ function Passport({
               name="message"
               minLength={5}
               maxLength={1200}
-              placeholder="Message"
+              placeholder={bn ? "বার্তা" : "Message"}
               className="min-h-24 rounded border p-2"
             />
-            <button className="rounded bg-[#174d3b] px-3 py-2 font-medium text-white">
-              Send enquiry
+            <button className="min-h-12 rounded bg-[#23735B] px-3 py-2 font-medium text-white">
+              {bn ? "অনুরোধ পাঠান" : "Send enquiry"}
             </button>
           </div>
           <p className="mt-3 text-xs text-slate-500">
-            Buyer phone numbers are never shown on public passports.
+            {bn
+              ? "ক্রেতার ফোন নম্বর পাবলিক পাসপোর্টে দেখানো হয় না।"
+              : "Buyer phone numbers are never shown on public passports."}
           </p>
         </form>
       </div>
@@ -857,6 +1093,7 @@ function GrowerDiary({
           providerFallback: "Gemini/Groq fallback (compressed photo সার্ভারে যাবে)",
           localNote: "এটি শুধু লেখা পড়ে; পণ্য অনুমোদন বা নিরাপত্তা যাচাই করে না।",
           localUnavailable: "ফোনে OCR চালানো যায়নি। আবার চেষ্টা করুন বা পুরনো স্ক্যান সেবা বেছে নিন।",
+          localTimeout: "ফোনে লেবেল পড়তে বেশি সময় লাগছে। আবার চেষ্টা করুন বা সার্ভার স্ক্যান বেছে নিন।",
           ocrText: "ছবি থেকে পড়া লেখা",
           ocrConfidence: "গড় OCR আত্মবিশ্বাস",
           modelSize: "মডেল ডাউনলোড",
@@ -889,6 +1126,8 @@ function GrowerDiary({
           localNote: "This only transcribes text; it does not check product approval or safety.",
           localUnavailable:
             "On-device OCR could not run. Retry or choose the existing scan service.",
+          localTimeout:
+            "On-device label reading took too long. Retry or use the server scan option.",
           ocrText: "Text read from image",
           ocrConfidence: "Average OCR confidence",
           modelSize: "Model download",
@@ -1016,15 +1255,34 @@ function GrowerDiary({
       const image = await compressImage(source);
       if (photoUrl) URL.revokeObjectURL(photoUrl);
       setPhotoUrl(URL.createObjectURL(image));
-      const result = await scanLabelLocally(image);
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        scanLabelLocally(image),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => {
+            const timeout = new Error("Local OCR timed out.");
+            timeout.name = "TimeoutError";
+            reject(timeout);
+          }, 60_000);
+        }),
+      ]).finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+      });
       setLocalOcrResult(result);
       setLocalReviewValues(createLabelReviewValues(extractLabelFields(result.lines)));
       setLocalReviewEditedFields([]);
       setLocalOcrState("complete");
       void loadPesticideReferences();
     } catch (error) {
-      console.error("Local PaddleOCR failed", error);
-      setLocalOcrError(copy.localUnavailable);
+      console.error(
+        "Local PaddleOCR failed",
+        error instanceof Error ? error.name : "Unknown error",
+      );
+      setLocalOcrError(
+        error instanceof Error && error.name === "TimeoutError"
+          ? copy.localTimeout
+          : copy.localUnavailable,
+      );
       setLocalOcrState("failed");
     }
   };
