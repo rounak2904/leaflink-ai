@@ -77,15 +77,21 @@ describe("POST /api/scan-label contract", () => {
       product_name: "TEST FIELD SPRAY",
       supporting_text: ["Product name: TEST FIELD SPRAY", "Active ingredients: Example active"],
     };
-    const response = await handleScanRequest(request(file), { GEMINI_API_KEY: "test-key" }, async (_url, init) => {
-      const body = JSON.parse(String(init?.body)) as {
-        contents?: Array<{ parts?: Array<{ inline_data?: { data?: string; mime_type?: string } }> }>;
-      };
-      const imagePart = body.contents?.[0]?.parts?.[1]?.inline_data;
-      expect(imagePart?.mime_type).toBe("image/png");
-      uploadedImageLength = imagePart?.data?.length ?? 0;
-      return providerJson(JSON.stringify(fixtureExtraction));
-    });
+    const response = await handleScanRequest(
+      request(file),
+      { GEMINI_API_KEY: "test-key" },
+      async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          contents?: Array<{
+            parts?: Array<{ inline_data?: { data?: string; mime_type?: string } }>;
+          }>;
+        };
+        const imagePart = body.contents?.[0]?.parts?.[1]?.inline_data;
+        expect(imagePart?.mime_type).toBe("image/png");
+        uploadedImageLength = imagePart?.data?.length ?? 0;
+        return providerJson(JSON.stringify(fixtureExtraction));
+      },
+    );
 
     expect(uploadedImageLength).toBeGreaterThan(1000);
     expect(response.status).toBe(200);
@@ -120,6 +126,31 @@ describe("POST /api/scan-label contract", () => {
     const result = await response.json();
     expect(result).toMatchObject({ product_name: "Leaf Guard 10 SC", readable: false });
     expect(result.extraction_status).toBe("incomplete");
+    expect(canOpenFarmerReview(result)).toBe(false);
+  });
+  it("marks incomplete extraction without a product name or ingredients as not reviewable", async () => {
+    const incomplete = {
+      ...valid,
+      brand: null,
+      product_name: null,
+      active_ingredients: [],
+      readable: true,
+      uncertainties: ["Product identity and active ingredient were not legible."],
+    };
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key" },
+      fetchMock(providerJson(JSON.stringify(incomplete))),
+    );
+
+    const result = await response.json();
+    expect(result).toMatchObject({
+      brand: null,
+      product_name: null,
+      active_ingredients: [],
+      readable: false,
+      extraction_status: "incomplete",
+    });
     expect(canOpenFarmerReview(result)).toBe(false);
   });
   it("preserves low-confidence extraction and supporting evidence as uncertain", async () => {
@@ -165,6 +196,41 @@ describe("POST /api/scan-label contract", () => {
   it("reports missing provider credentials", async () => {
     const res = await handleScanRequest(request(), {});
     expect(await res.json()).toMatchObject({ error: "scanner_not_configured" });
+  });
+  it("does not allow an obsolete Gemini model override to replace the configured default", async () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "obsolete-model" },
+      fetcher,
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: "invalid_provider_configuration",
+      readable: false,
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("falls back to Groq when the configured Gemini model override is obsolete", async () => {
+    const groqBody = { choices: [{ message: { content: JSON.stringify(valid) } }] };
+    const mocked = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes("googleapis")) return new Response("not expected", { status: 500 });
+      return new Response(JSON.stringify(groqBody));
+    });
+    const response = await handleScanRequest(
+      request(),
+      { GEMINI_API_KEY: "g", GEMINI_MODEL: "obsolete-model", GROQ_API_KEY: "q" },
+      mocked as typeof fetch,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      readable: true,
+      product_name: valid.product_name,
+    });
+    expect(mocked).toHaveBeenCalledTimes(1);
+    expect(String(mocked.mock.calls[0]?.[0])).toContain("api.groq.com");
   });
   it("uses Groq when Gemini fails", async () => {
     const groqBody = { choices: [{ message: { content: JSON.stringify(valid) } }] };

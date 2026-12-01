@@ -18,10 +18,7 @@ export type LabelExtraction = {
 };
 
 export function canOpenFarmerReview(
-  extraction: Pick<
-    LabelExtraction,
-    "brand" | "product_name" | "active_ingredients" | "readable"
-  >,
+  extraction: Pick<LabelExtraction, "brand" | "product_name" | "active_ingredients" | "readable">,
 ): boolean {
   const hasProductIdentity = Boolean(extraction.product_name?.trim() || extraction.brand?.trim());
   const hasIngredientEvidence = extraction.active_ingredients.some((ingredient) =>
@@ -36,6 +33,7 @@ export type ScanError =
   | "unsupported_image_type"
   | "invalid_image_size"
   | "scanner_not_configured"
+  | "invalid_provider_configuration"
   | "invalid_provider_credentials"
   | "provider_timeout"
   | "provider_unavailable"
